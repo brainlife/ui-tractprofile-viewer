@@ -5,9 +5,9 @@
 import http from 'node:http';
 import https from 'node:https';
 import { createReadStream, statSync } from 'node:fs';
-import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MIME, UPSTREAM, injectHeaders, logLine, readToken, rewriteUrl, tokenPath } from './proxy-lib.mjs';
+import { MIME, UPSTREAM, injectHeaders, isAllowedRequest, logLine, readToken, resolveStaticPath, rewriteUrl, tokenPath } from './proxy-lib.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const port = Number(process.env.PORT ?? 8003);
@@ -16,9 +16,9 @@ let token;
 try { token = readToken(tokenPath()); } catch (error) { console.error(error.message); process.exit(1); }
 
 function serveStatic(req, res) {
-  const pathname = decodeURIComponent(new URL(req.url, 'http://local').pathname);
-  let file = normalize(join(root, pathname));
-  if (file !== root && !file.startsWith(root + sep)) { res.writeHead(403).end(); return 403; }
+  const resolved = resolveStaticPath(req.url, root);
+  if (resolved.status !== 200) { res.writeHead(resolved.status).end(); return resolved.status; }
+  let file = resolved.file;
   try { if (statSync(file).isDirectory()) file = join(file, 'index.html'); statSync(file); } catch { res.writeHead(404).end('Not found'); return 404; }
   res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
   createReadStream(file).pipe(res);
@@ -42,6 +42,15 @@ function proxy(req, res) {
 }
 
 http.createServer((req, res) => {
-  if (new URL(req.url, 'http://local').pathname.startsWith('/api/')) return proxy(req, res);
-  console.log(logLine(req.method, req.url, serveStatic(req, res)));
+  try {
+    const path = new URL(req.url, 'http://local').pathname;
+    const verdict = isAllowedRequest({ method: req.method, host: req.headers.host, origin: req.headers.origin, secFetchSite: req.headers['sec-fetch-site'], path }, port);
+    if (!verdict.ok) { res.writeHead(verdict.status).end(); console.log(logLine(req.method, req.url, verdict.status)); return; }
+    if (path.startsWith('/api/')) return proxy(req, res);
+    console.log(logLine(req.method, req.url, serveStatic(req, res)));
+  } catch {
+    console.log(logLine(req.method ?? '-', '/', 502));
+    if (!res.headersSent) res.writeHead(502);
+    res.end();
+  }
 }).listen(port, '127.0.0.1', () => console.log(`Serving ${root} on http://127.0.0.1:${port} (token loaded, not shown)`));

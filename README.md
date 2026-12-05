@@ -245,12 +245,12 @@ The Tracts and 3D brain boxes appear only for tract datatypes.
 `scripts/dev-proxy.mjs` serves this repo on `http://127.0.0.1:8003` (`PORT` to
 change) and forwards `/api/*` to `https://brainlife.io/api/*`, adding the
 token server-side so it never appears in a page, URL or log (the log shows
-method, path and status only). The token is read from `~/.config/brainlife/jwt`
+method, path and status only). Requests with a Host other than `127.0.0.1:PORT` or `localhost:PORT` are refused, and `/api/*` takes GET and HEAD from the same origin only. The token is read from `~/.config/brainlife/jwt`
 (or the file named by `BRAINLIFE_JWT_FILE`). After signing in at
 brainlife.io, copy `localStorage.jwt` from that tab and run:
 
 ```sh
-pbpaste > ~/.config/brainlife/jwt && chmod 600 ~/.config/brainlife/jwt
+mkdir -p ~/.config/brainlife && (umask 077; pbpaste > ~/.config/brainlife/jwt)   # macOS; Linux: xclip -o or wl-paste
 node scripts/list-wmc.mjs <projectId>        # id, subject, session, tags of the WMC datasets
 node scripts/dev-proxy.mjs                   # then open:
 # http://127.0.0.1:8003/scripts/real.html?dataset=<WMC dataset id>

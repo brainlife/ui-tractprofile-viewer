@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MISSING_TOKEN_HELP, injectHeaders, logLine, readToken, rewriteUrl } from './proxy-lib.mjs';
+import { MISSING_TOKEN_HELP, injectHeaders, isAllowedRequest, logLine, readToken, resolveStaticPath, rewriteUrl } from './proxy-lib.mjs';
 import { buildTractsConfig, discoverConfig, tractsFromVizList } from './real-config.js';
 
 test('rewriteUrl adds at= to viz-file and viz-list', () => {
@@ -25,7 +25,7 @@ test('logLine omits the query', () => {
 });
 test('readToken trims, and explains how to create a missing or empty file', () => {
   assert.equal(readToken('/p', () => ' abc\n'), 'abc');
-  assert.throws(() => readToken('/p', () => { throw new Error('ENOENT'); }), e => e.message === MISSING_TOKEN_HELP('/p') && e.message.includes('pbpaste > ~/.config/brainlife/jwt && chmod 600'));
+  assert.throws(() => readToken('/p', () => { throw new Error('ENOENT'); }), e => e.message === MISSING_TOKEN_HELP('/p') && e.message.includes('umask 077; pbpaste > ~/.config/brainlife/jwt') && !e.message.includes('! '));
   assert.throws(() => readToken('/p', () => '\n'), /No brainlife token/);
 });
 test('buildTractsConfig builds urls, names and the api', () => {
@@ -52,4 +52,29 @@ test('discoverConfig falls back to viz-list on 404 and fails on a missing datase
   assert.deepEqual((await discoverConfig('D', mk(404))).tracts.map(t => t.filename), ['5.json']);
   await assert.rejects(discoverConfig('D', mk(200, [])), /not found/);
   await assert.rejects(discoverConfig('D', mk(500)), /500/);
+});
+
+const ok = (o, port = 8003) => isAllowedRequest({ method: 'GET', host: '127.0.0.1:8003', path: '/api/x', ...o }, port);
+test('isAllowedRequest accepts local hosts and same-origin GET/HEAD', () => {
+  assert.deepEqual(ok({}), { ok: true });
+  assert.deepEqual(ok({ host: 'localhost:8003', origin: 'http://localhost:8003', secFetchSite: 'same-origin' }), { ok: true });
+  assert.deepEqual(ok({ method: 'HEAD' }), { ok: true });
+  assert.deepEqual(ok({ path: '/index.html', method: 'POST', origin: 'http://evil.test' }), { ok: true });
+});
+test('isAllowedRequest rejects foreign hosts on every path', () => {
+  assert.deepEqual(ok({ host: 'evil.test:8003' }), { ok: false, status: 403 });
+  assert.deepEqual(ok({ host: '127.0.0.1:9', path: '/index.html' }), { ok: false, status: 403 });
+  assert.deepEqual(ok({ host: undefined, path: '/' }), { ok: false, status: 403 });
+});
+test('isAllowedRequest rejects foreign origins, cross-site and non-GET on /api', () => {
+  assert.deepEqual(ok({ origin: 'http://evil.test' }), { ok: false, status: 403 });
+  assert.deepEqual(ok({ origin: 'null' }), { ok: false, status: 403 });
+  assert.deepEqual(ok({ secFetchSite: 'cross-site' }), { ok: false, status: 403 });
+  assert.deepEqual(ok({ method: 'POST' }), { ok: false, status: 405 });
+});
+test('resolveStaticPath: 400 for a malformed escape, 403 outside the root, file inside', () => {
+  assert.equal(resolveStaticPath('/%E0%A4%A', '/r').status, 400);
+  assert.equal(resolveStaticPath('/%00', '/r').status, 400);
+  assert.equal(resolveStaticPath('/%2e%2e/%2e%2e/etc/passwd', '/r/app').status, 403);
+  assert.deepEqual(resolveStaticPath('/a/b.js?x=1', '/r'), { status: 200, file: '/r/a/b.js' });
 });

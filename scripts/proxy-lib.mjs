@@ -1,7 +1,7 @@
 // Pure helpers and token-file handling for the dev proxy and list-wmc.mjs.
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize, sep } from 'node:path';
 
 export const UPSTREAM = 'https://brainlife.io';
 
@@ -10,7 +10,8 @@ export const tokenPath = (env = process.env) => env.BRAINLIFE_JWT_FILE ?? join(h
 export const MISSING_TOKEN_HELP = path =>
   `No brainlife token found at ${path}.\n` +
   'Sign in at https://brainlife.io, copy localStorage.jwt from that tab (DevTools console: copy(localStorage.jwt)), then run:\n' +
-  '  ! pbpaste > ~/.config/brainlife/jwt && chmod 600 ~/.config/brainlife/jwt\n' +
+  '  mkdir -p ~/.config/brainlife && (umask 077; pbpaste > ~/.config/brainlife/jwt)\n' +
+  '(pbpaste is macOS; on Linux use xclip -o or wl-paste instead.)\n' +
   '(or set BRAINLIFE_JWT_FILE to another file).';
 
 // Returns the token, or throws an Error whose message is safe to print.
@@ -44,3 +45,25 @@ export const MIME = {
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.png': 'image/png',
   '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.map': 'application/json', '.nii': 'application/octet-stream', '.gz': 'application/gzip',
 };
+
+// Host and Origin checks against DNS rebinding and cross-site requests; /api/* is GET/HEAD only.
+// Returns { ok: true } or { ok: false, status }.
+export function isAllowedRequest({ method, host, origin, secFetchSite, path = '/' }, port) {
+  const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+  if (!hosts.includes(host)) return { ok: false, status: 403 };
+  if (!path.startsWith('/api/')) return { ok: true };
+  if (origin !== undefined && !hosts.some(h => origin === `http://${h}`)) return { ok: false, status: 403 };
+  if (secFetchSite === 'cross-site') return { ok: false, status: 403 };
+  if (method !== 'GET' && method !== 'HEAD') return { ok: false, status: 405 };
+  return { ok: true };
+}
+
+// Maps a request URL to a file under root: { status: 200, file } or { status: 400 | 403 }.
+export function resolveStaticPath(requestUrl, root) {
+  let pathname;
+  try { pathname = decodeURIComponent(new URL(requestUrl, 'http://local').pathname); } catch { return { status: 400 }; }
+  if (pathname.includes('\0')) return { status: 400 };
+  const file = normalize(join(root, pathname));
+  if (file !== root && !file.startsWith(root + sep)) return { status: 403 };
+  return { status: 200, file };
+}
