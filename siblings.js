@@ -10,8 +10,6 @@ const PROFILE_TAGS = ['profile', 'macro_micro'];
 // Same check as warehouse's resolveVizSource: only s3fs objects can be streamed.
 export const isS3fs = dataset => dataset.storage === 's3fs' || dataset.storage === 's3fs-embargo';
 
-const newest = (a, b) => (new Date(b.create_date) > new Date(a.create_date) ? b : a);
-
 export async function findSiblings({ api, jwt, datasetId, fetchImpl = fetch }) {
   const get = async (path, query) => {
     const qs = Object.entries(query).map(([k, v]) => `${k}=${encodeURIComponent(typeof v === 'string' ? v : JSON.stringify(v))}`).join('&');
@@ -25,6 +23,7 @@ export async function findSiblings({ api, jwt, datasetId, fetchImpl = fetch }) {
   if (!wmc) throw new Error('dataset not found');
   const subject = wmc.meta?.subject;
   const session = wmc.meta?.session;
+  if (!subject) return { subject, session, maps: [], profiles: [] };
 
   const names = [...Object.keys(MAP_TABLE), 'neuro/tractmeasures', 'neuro/tractprofile'];
   const datatypes = (await get('datatype', { find: { name: { $in: names } }, select: 'name' })).datatypes ?? [];
@@ -36,16 +35,18 @@ export async function findSiblings({ api, jwt, datasetId, fetchImpl = fetch }) {
   });
   const same = datasets.filter(d => !d.removed && (!session || d.meta?.session === session));
 
+  // One entry per dataset per key, newest dataset first (the first per key is the default).
+  const byNewest = (a, b) => new Date(b.create_date) - new Date(a.create_date);
   const maps = [];
   for (const [datatype, keys] of Object.entries(MAP_TABLE)) {
-    const candidates = same.filter(d => nameById.get(String(d.datatype)) === datatype);
-    if (!candidates.length) continue;
-    const d = candidates.reduce(newest);
+    const candidates = same.filter(d => nameById.get(String(d.datatype)) === datatype).sort(byNewest);
     for (const key of keys) {
-      maps.push({
-        key, label: MAP_LABELS[key], datasetId: d._id, tags: d.datatype_tags ?? [],
-        available: isS3fs(d), url: fileUrl(d._id, `${key}.nii.gz`),
-      });
+      for (const d of candidates) {
+        maps.push({
+          key, label: MAP_LABELS[key], datasetId: d._id, tags: d.datatype_tags ?? [],
+          available: isS3fs(d), url: fileUrl(d._id, `${key}.nii.gz`),
+        });
+      }
     }
   }
 
@@ -62,5 +63,6 @@ export async function findSiblings({ api, jwt, datasetId, fetchImpl = fetch }) {
     }];
   });
 
+  profiles.sort((a, b) => new Date(b.create_date) - new Date(a.create_date));
   return { subject, session, maps, profiles };
 }

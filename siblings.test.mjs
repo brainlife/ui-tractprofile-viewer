@@ -64,9 +64,42 @@ test('sends the token', async () => {
 });
 
 test('no session on the WMC', async () => {
-  const r = await run(fake({ subject: '01' }));
-  assert.ok(r.maps.some(m => m.key === 'fa'));
+  const f = fake({ subject: '01' });
+  const r = await run(f);
+  assert.deepEqual(r.maps.filter(m => m.key === 'fa').map(m => m.datasetId).sort(), ['t1', 't2']);
   assert.equal(r.session, undefined);
+  const find = JSON.parse(decodeURIComponent(f.calls[2].url).match(/find=(\{.*?\})&limit/)[1]);
+  assert.equal(find.project, 'P');
+  assert.equal(find['meta.subject'], '01');
+  assert.equal(find.removed, false);
+});
+
+test('lists every map dataset, newest first', async () => {
+  const more = [
+    ds('a', 'dt-tensor', { datatype_tags: ['old'], create_date: '2026-01-01' }),
+    ds('b', 'dt-tensor', { datatype_tags: ['new'], create_date: '2026-02-01' }),
+  ];
+  const r = await run(fake({ subject: '01', session: '1' }, more));
+  const fa = r.maps.filter(m => m.key === 'fa');
+  assert.deepEqual(fa.map(m => m.datasetId), ['b', 'a']);
+  assert.deepEqual(fa.map(m => m.tags), [['new'], ['old']]);
+});
+
+test('profiles are newest first', async () => {
+  const more = [
+    ds('o', 'dt-tm', { datatype_tags: ['profile'], create_date: '2026-01-01' }),
+    ds('n', 'dt-tp', { create_date: '2026-03-01' }),
+  ];
+  const r = await run(fake({ subject: '01', session: '1' }, more));
+  assert.deepEqual(r.profiles.map(p => p.datasetId), ['n', 'o']);
+});
+
+test('no subject on the WMC: nothing is queried', async () => {
+  const f = fake({ session: '1' });
+  const r = await run(f);
+  assert.deepEqual(r.maps, []);
+  assert.deepEqual(r.profiles, []);
+  assert.equal(f.calls.length, 1);
 });
 
 test('no siblings', async () => {
