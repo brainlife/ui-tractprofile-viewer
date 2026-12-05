@@ -111,12 +111,26 @@ function panelSvg(series, o) {
   return p.join('\n');
 }
 
+// Word-wrap `text` into lines of at most `max` characters.
+function wrap(text, max) {
+  const lines = [];
+  let cur = '';
+  for (const word of String(text).split(/\s+/).filter(Boolean)) {
+    if (cur && cur.length + 1 + word.length > max) { lines.push(cur); cur = word; } else cur = cur ? `${cur} ${word}` : word;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+const CHAR_W = 6.2;        // approximate width of one 11 px character
+const NOTE_SIZE = 10, NOTE_CHAR_W = 5.6;
+
 export function renderProfilePlot({
   series, layout = 'combined', yLabel = '', xLabels = ['', ''], width = 520, height = 360,
-  font = 'DM Sans, system-ui, sans-serif',
+  font = 'DM Sans, system-ui, sans-serif', referenceLabel = '', note = '',
 }) {
-  // `height` is the plot (axes and titles); a combined legend adds rows below it, so a
-  // long legend never shrinks the plot. data-plot-height records the plot's own height.
+  // `height` is the plot (axes and titles); the legend and the note add rows below it, so
+  // they never shrink the plot. data-plot-height records the plot's own height.
   const open = (total) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${total}" width="${width}" height="${total}" data-plot-height="${height}" font-family="${esc(font)}">`;
   const bg = (total) => `<rect class="background" x="0" y="0" width="${width}" height="${total}" fill="#ffffff"/>`;
   if (!series || !series.length) {
@@ -128,40 +142,66 @@ export function renderProfilePlot({
   const out = [];
   const yTitleX = 14, xTitleY = height - 8;
   const xLab = xLabels || ['', ''];
+  const multi = layout === 'multiples';
+  const tickSize = multi && series.length > 4 ? 9 : size;
+  // Left margin from the longest tick label: the panels start at x = 24 and the rotated
+  // y title reaches about x = 20, so labels must start at x >= 22.
+  const tickWidth = Math.max(...ticks.map((t) => t.label.length)) * CHAR_W * tickSize / size;
+  const ml = Math.max(multi ? 38 : 40, Math.ceil(tickWidth + 8));
 
   let cells; // [{ x, y, w, h, series, title }]
-  let legend = '', total = height;
-  if (layout === 'multiples') {
+  if (multi) {
     const cols = Math.ceil(Math.sqrt(series.length));
     const rows = Math.ceil(series.length / cols);
     const ax = 24, aw = width - ax, ah = height - 22;
     const cw = aw / cols, ch = ah / rows;
     cells = series.map((s, i) => ({ x: ax + (i % cols) * cw, y: Math.floor(i / cols) * ch, w: cw, h: ch, series: [s], title: s.name }));
   } else {
-    if (series.length > 1) {
-      const items = [];
-      let lx = 52, ly = height + 14;
-      for (const s of series) {
-        const wItem = 22 + s.name.length * 6.2 + 14;
-        if (lx + wItem > width && lx > 52) { lx = 52; ly += 16; }
-        items.push(`<rect x="${f(lx)}" y="${f(ly - 9)}" width="12" height="12" rx="2" fill="${hex(s.color)}"/>` +
-          `<text x="${f(lx + 18)}" y="${f(ly + 1)}" font-size="${size}" fill="${TEXT}">${esc(s.name)}</text>`);
-        lx += wItem;
-      }
-      legend = `<g class="legend">${items.join('')}</g>`;
-      total = ly + 10;
-    }
     cells = [{ x: 24, y: 0, w: width - 24, h: height - 22, series, title: null }];
   }
+
+  // Legend below the plot: a swatch per tract (Combined, more than one tract), then a dashed
+  // entry naming the reference dataset whenever a reference line is drawn.
+  const entries = [];
+  if (!multi && series.length > 1) {
+    for (const s of series) {
+      entries.push({ w: 22 + s.name.length * CHAR_W + 14, draw: (lx, ly) => `<rect x="${f(lx)}" y="${f(ly - 9)}" width="12" height="12" rx="2" fill="${hex(s.color)}"/>` +
+        `<text x="${f(lx + 18)}" y="${f(ly + 1)}" font-size="${size}" fill="${TEXT}">${esc(s.name)}</text>` });
+    }
+  }
+  const refDrawn = series.some((s) => s.reference && s.reference.some(Number.isFinite));
+  if (refDrawn) {
+    const label = referenceLabel || 'Reference';
+    entries.push({ w: 28 + label.length * CHAR_W + 14, draw: (lx, ly) => `<g class="legend-reference">` +
+      `<line x1="${f(lx)}" y1="${f(ly - 3)}" x2="${f(lx + 22)}" y2="${f(ly - 3)}" stroke="${MUTED}" stroke-width="1.5" stroke-dasharray="5 4"/>` +
+      `<text x="${f(lx + 28)}" y="${f(ly + 1)}" font-size="${size}" fill="${TEXT}">${esc(label)}</text></g>` });
+  }
+  let total = height;
+  let legend = '';
+  if (entries.length) {
+    const items = [];
+    let lx = 52, ly = height + 14;
+    for (const e of entries) {
+      if (lx + e.w > width && lx > 52) { lx = 52; ly += 16; }
+      items.push(e.draw(lx, ly));
+      lx += e.w;
+    }
+    legend = `<g class="legend">${items.join('')}</g>`;
+    total = ly + 10;
+  }
+  const noteLines = note ? wrap(note, Math.max(20, Math.floor((width - 24) / NOTE_CHAR_W))) : [];
+  const notes = noteLines.map((text, i) => `<text class="note" x="12" y="${f(total + 12 + i * 13)}" font-size="${NOTE_SIZE}" fill="${MUTED}">${esc(text)}</text>`);
+  if (notes.length) total += 12 + noteLines.length * 13;
+
   for (const c of cells) {
-    const multi = layout === 'multiples';
     out.push(panelSvg(c.series, {
-      x: c.x, y: c.y, w: c.w, h: c.h, ml: multi ? 38 : 40, mr: 10,
-      mt: multi ? 26 : 12, mb: multi ? 38 : 44, y0, y1, ticks, font, size: multi && series.length > 4 ? 9 : size,
+      x: c.x, y: c.y, w: c.w, h: c.h, ml, mr: 10,
+      mt: multi ? 26 : 12, mb: multi ? 38 : 44, y0, y1, ticks, font, size: tickSize,
       title: c.title, xLabels: xLab,
     }));
   }
   if (legend) out.push(legend);
+  out.push(...notes);
   out.push(`<text class="axis-title" x="${width / 2 + 12}" y="${xTitleY}" text-anchor="middle" font-size="12" fill="${MUTED}">position along tract (node 1–100)</text>`);
   out.push(`<text class="axis-title" transform="translate(${yTitleX} ${(height - 22) / 2}) rotate(-90)" text-anchor="middle" font-size="12" fill="${MUTED}">${esc(yLabel)}</text>`);
   out.push('</svg>');

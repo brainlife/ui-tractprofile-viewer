@@ -965,8 +965,9 @@ test('the plot is a landscape 3:2 rectangle that keeps its ratio, in the page an
   // One per tract: landscape panels, the grid grows downward.
   await page.locator('#plotLayout').getByRole('button', { name: 'One per tract' }).click();
   await expect(page.locator('#profilePlot svg .panel')).toHaveCount(2);
-  const svgSize = await page.locator('#profilePlot svg').evaluate(svg => [Number(svg.getAttribute('width')), Number(svg.getAttribute('height'))]);
-  // Two panels side by side, each about 3:2, plus the shared axis title row.
+  const svgSize = await page.locator('#profilePlot svg').evaluate(svg => [Number(svg.getAttribute('width')), Number(svg.dataset.plotHeight)]);
+  // Two panels side by side, each about 3:2, plus the shared axis title row (the legend
+  // row for the reference line sits below data-plot-height).
   expect(Math.abs((svgSize[1] - 22) / ((svgSize[0] - 24) / 2) - 2 / 3)).toBeLessThan(0.02);
   await page.locator('#plotLayout').getByRole('button', { name: 'Combined' }).click();
   const download = page.waitForEvent('download');

@@ -73,9 +73,9 @@ test('XML special characters are escaped', () => {
 });
 
 test('legend only for more than one series in combined', () => {
-  const one = renderProfilePlot({ series: [A], yLabel: 'FA', xLabels: ['', ''] });
+  const one = renderProfilePlot({ series: [B], yLabel: 'FA', xLabels: ['', ''] });
   const two = renderProfilePlot({ series: [A, B], yLabel: 'FA', xLabels: ['', ''] });
-  const mult = renderProfilePlot({ series: [A, B], layout: 'multiples', yLabel: 'FA', xLabels: ['', ''] });
+  const mult = renderProfilePlot({ series: [B, B], layout: 'multiples', yLabel: 'FA', xLabels: ['', ''] });
   assert.ok(!one.includes('class="legend"'));
   assert.ok(two.includes('class="legend"'));
   assert.ok(!mult.includes('class="legend"'));
@@ -96,6 +96,47 @@ test('the legend flows below the plot and never shrinks it', () => {
     assert.ok(ys.length > 0 && ys.every(y => y >= 400 - 1));
     assert.ok(ys.every(y => y < height(svg)));
   }
-  // One series: no legend, the plot alone.
-  assert.equal(height(renderProfilePlot({ series: [A], yLabel: 'FA', xLabels: ['', ''], width: 600, height: 400 })), 400);
+  // One series without a reference: no legend, the plot alone.
+  assert.equal(height(renderProfilePlot({ series: [B], yLabel: 'FA', xLabels: ['', ''], width: 600, height: 400 })), 400);
+});
+
+test('a drawn reference gets a dashed legend entry naming its dataset, in every layout', () => {
+  const label = 'neuro/tractmeasures (profile) · 2026-02-02';
+  const entry = svg => svg.match(/<g class="legend-reference"[^>]*>.*?<\/g>/s)?.[0];
+  for (const [series, layout] of [[[A, B], 'combined'], [[A], 'combined'], [[A, B], 'multiples']]) {
+    const svg = renderProfilePlot({ series, layout, yLabel: 'FA', referenceLabel: label, width: 600, height: 400 });
+    const e = entry(svg);
+    assert.ok(e, `${layout} with ${series.length} series has a reference entry`);
+    assert.match(e, /stroke-dasharray="5 4"/);
+    assert.ok(e.includes(label));
+    // Below the plot area, inside the SVG.
+    const y = Number(e.match(/<line [^>]*y1="([\d.]+)"/)[1]);
+    assert.ok(y >= 400 && y < Number(svg.match(/<svg [^>]*\sheight="([\d.]+)"/)[1]));
+  }
+  // No reference drawn: no entry, even with a label.
+  assert.equal(entry(renderProfilePlot({ series: [B], yLabel: 'FA', referenceLabel: label })), undefined);
+  assert.equal(entry(renderProfilePlot({ series: [B, B], layout: 'multiples', yLabel: 'FA', referenceLabel: label })), undefined);
+});
+
+test('a note is written as small wrapped text lines below the plot', () => {
+  const note = 'Computed FA profiles differ from neuro/tractmeasures (profile) · 2026-02-02 for: Left ILF — the map may come from a different pipeline.';
+  const svg = renderProfilePlot({ series: [A], yLabel: 'FA', referenceLabel: 'ref', note, width: 400, height: 300 });
+  const lines = [...svg.matchAll(/<text class="note"[^>]*y="([\d.]+)"[^>]*>([^<]*)</g)];
+  assert.ok(lines.length > 1, 'wrapped over several lines');
+  assert.equal(lines.map(m => m[2]).join(' '), note.replace(/&/g, '&amp;'));
+  const height = Number(svg.match(/<svg [^>]*\sheight="([\d.]+)"/)[1]);
+  assert.ok(lines.every(m => Number(m[1]) > 300 && Number(m[1]) < height));
+  assert.ok(lines.every(m => m[2].length * 5.6 <= 400));
+  assert.ok(!renderProfilePlot({ series: [A], yLabel: 'FA' }).includes('class="note"'));
+});
+
+test('the left margin fits the longest y tick label, so the y title never overlaps it', () => {
+  const md = { name: 'T', color: [0, 0, 0], mean: arr(i => 0.0007 + i * 0.000001), sd: arr(() => 0.00003) };
+  for (const layout of ['combined', 'multiples']) {
+    const svg = renderProfilePlot({ series: [md, md], layout, yLabel: 'MD (mm²/s)' });
+    const ticks = [...svg.matchAll(/<text class="tick-y" x="([\d.]+)"[^>]*font-size="([\d.]+)"[^>]*>([^<]*)</g)];
+    assert.ok(ticks.length > 0 && ticks.some(t => t[3].length >= 6));
+    // The rotated title is centred at x = 14 with 12 px text: it reaches about x = 20.
+    for (const [, x, size, label] of ticks) assert.ok(Number(x) - label.length * 6.2 * Number(size) / 11 >= 22, `${layout}: ${label} starts at ${x}`);
+  }
 });
