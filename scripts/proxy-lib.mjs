@@ -46,14 +46,16 @@ export const MIME = {
   '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.map': 'application/json', '.nii': 'application/octet-stream', '.gz': 'application/gzip',
 };
 
-// Host and Origin checks against DNS rebinding and cross-site requests; /api/* is GET/HEAD only.
+// Host and Origin checks against DNS rebinding and cross-site requests. Only /api/warehouse/*
+// is forwarded (other /api paths are 404), and only same-origin GET/HEAD.
 // Returns { ok: true } or { ok: false, status }.
 export function isAllowedRequest({ method, host, origin, secFetchSite, path = '/' }, port) {
   const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   if (!hosts.includes(host)) return { ok: false, status: 403 };
   if (!path.startsWith('/api/')) return { ok: true };
+  if (!path.startsWith('/api/warehouse/')) return { ok: false, status: 404 };
   if (origin !== undefined && !hosts.some(h => origin === `http://${h}`)) return { ok: false, status: 403 };
-  if (secFetchSite === 'cross-site') return { ok: false, status: 403 };
+  if (secFetchSite === 'cross-site' || secFetchSite === 'same-site') return { ok: false, status: 403 };
   if (method !== 'GET' && method !== 'HEAD') return { ok: false, status: 405 };
   return { ok: true };
 }
@@ -66,4 +68,16 @@ export function resolveStaticPath(requestUrl, root) {
   const file = normalize(join(root, pathname));
   if (file !== root && !file.startsWith(root + sep)) return { status: 403 };
   return { status: 200, file };
+}
+
+// Streams a file into res: headers go out when the file opens; a read error answers 500
+// before that, and destroys the response after it, so the server never crashes.
+export function sendFile(res, stream, headers) {
+  stream.on('error', () => {
+    if (!res.headersSent) { res.writeHead(500); res.end(); } else res.destroy();
+  });
+  stream.once('open', () => {
+    res.writeHead(200, headers);
+    stream.pipe(res);
+  });
 }

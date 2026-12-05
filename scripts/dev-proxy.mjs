@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Local dev server: serves this repo and forwards /api/* to https://brainlife.io/api/* with the token injected
+// Local dev server: serves this repo and forwards /api/warehouse/* to https://brainlife.io with the token injected
 // server-side (from BRAINLIFE_JWT_FILE or ~/.config/brainlife/jwt), so the token never reaches a page, URL or log.
 // Usage: node scripts/dev-proxy.mjs   then open http://127.0.0.1:8003/scripts/real.html?dataset=<id>
 import http from 'node:http';
@@ -7,7 +7,7 @@ import https from 'node:https';
 import { createReadStream, statSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MIME, UPSTREAM, injectHeaders, isAllowedRequest, logLine, readToken, resolveStaticPath, rewriteUrl, tokenPath } from './proxy-lib.mjs';
+import { MIME, UPSTREAM, injectHeaders, isAllowedRequest, logLine, readToken, resolveStaticPath, rewriteUrl, sendFile, tokenPath } from './proxy-lib.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const port = Number(process.env.PORT ?? 8003);
@@ -20,8 +20,7 @@ function serveStatic(req, res) {
   if (resolved.status !== 200) { res.writeHead(resolved.status).end(); return resolved.status; }
   let file = resolved.file;
   try { if (statSync(file).isDirectory()) file = join(file, 'index.html'); statSync(file); } catch { res.writeHead(404).end('Not found'); return 404; }
-  res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
-  createReadStream(file).pipe(res);
+  sendFile(res, createReadStream(file), { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
   return 200;
 }
 

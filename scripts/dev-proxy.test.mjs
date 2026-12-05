@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MISSING_TOKEN_HELP, injectHeaders, isAllowedRequest, logLine, readToken, resolveStaticPath, rewriteUrl } from './proxy-lib.mjs';
+import { EventEmitter } from 'node:events';
+import { MISSING_TOKEN_HELP, injectHeaders, isAllowedRequest, logLine, readToken, resolveStaticPath, rewriteUrl, sendFile } from './proxy-lib.mjs';
 import { buildTractsConfig, discoverConfig, tractsFromVizList } from './real-config.js';
 
 test('rewriteUrl adds at= to viz-file and viz-list', () => {
@@ -54,7 +55,7 @@ test('discoverConfig falls back to viz-list on 404 and fails on a missing datase
   await assert.rejects(discoverConfig('D', mk(500)), /500/);
 });
 
-const ok = (o, port = 8003) => isAllowedRequest({ method: 'GET', host: '127.0.0.1:8003', path: '/api/x', ...o }, port);
+const ok = (o, port = 8003) => isAllowedRequest({ method: 'GET', host: '127.0.0.1:8003', path: '/api/warehouse/x', ...o }, port);
 test('isAllowedRequest accepts local hosts and same-origin GET/HEAD', () => {
   assert.deepEqual(ok({}), { ok: true });
   assert.deepEqual(ok({ host: 'localhost:8003', origin: 'http://localhost:8003', secFetchSite: 'same-origin' }), { ok: true });
@@ -77,4 +78,43 @@ test('resolveStaticPath: 400 for a malformed escape, 403 outside the root, file 
   assert.equal(resolveStaticPath('/%00', '/r').status, 400);
   assert.equal(resolveStaticPath('/..%2f..%2fetc/passwd', '/r/app').status, 403);
   assert.deepEqual(resolveStaticPath('/a/b.js?x=1', '/r'), { status: 200, file: '/r/a/b.js' });
+});
+
+test('isAllowedRequest forwards only /api/warehouse/*: other /api paths are 404', () => {
+  assert.deepEqual(ok({ path: '/api/auth/profile' }), { ok: false, status: 404 });
+  assert.deepEqual(ok({ path: '/api/warehouse' }), { ok: false, status: 404 });
+  assert.deepEqual(ok({ path: '/api/warehousex/y' }), { ok: false, status: 404 });
+  assert.deepEqual(ok({ path: '/api/warehouse/dataset' }), { ok: true });
+});
+test('isAllowedRequest rejects same-site requests on /api', () => {
+  assert.deepEqual(ok({ secFetchSite: 'same-site' }), { ok: false, status: 403 });
+  assert.deepEqual(ok({ secFetchSite: 'none' }), { ok: true });
+});
+
+function fakeRes() {
+  const res = new EventEmitter();
+  Object.assign(res, { headersSent: false, status: null, ended: false, destroyed: false,
+    writeHead(status) { this.status = status; this.headersSent = true; return this; },
+    end() { this.ended = true; return this; }, destroy() { this.destroyed = true; },
+    write() { return true; } });
+  return res;
+}
+test('sendFile writes the headers once the file opens, and a read error never throws', () => {
+  // Error before open: 500.
+  let stream = new EventEmitter(); stream.pipe = () => {};
+  let res = fakeRes();
+  sendFile(res, stream, { 'Content-Type': 'text/plain' });
+  assert.equal(res.headersSent, false);
+  stream.emit('error', new Error('EACCES'));
+  assert.equal(res.status, 500);
+  assert.ok(res.ended);
+  // Error mid-stream: the response is destroyed.
+  stream = new EventEmitter(); let piped = null; stream.pipe = dest => { piped = dest; };
+  res = fakeRes();
+  sendFile(res, stream, {});
+  stream.emit('open');
+  assert.equal(res.status, 200);
+  assert.equal(piped, res);
+  stream.emit('error', new Error('EIO'));
+  assert.ok(res.destroyed);
 });
