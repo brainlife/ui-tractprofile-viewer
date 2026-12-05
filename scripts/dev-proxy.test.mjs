@@ -75,6 +75,6 @@ test('isAllowedRequest rejects foreign origins, cross-site and non-GET on /api',
 test('resolveStaticPath: 400 for a malformed escape, 403 outside the root, file inside', () => {
   assert.equal(resolveStaticPath('/%E0%A4%A', '/r').status, 400);
   assert.equal(resolveStaticPath('/%00', '/r').status, 400);
-  assert.equal(resolveStaticPath('/%2e%2e/%2e%2e/etc/passwd', '/r/app').status, 403);
+  assert.equal(resolveStaticPath('/..%2f..%2fetc/passwd', '/r/app').status, 403);
   assert.deepEqual(resolveStaticPath('/a/b.js?x=1', '/r'), { status: 200, file: '/r/a/b.js' });
 });
