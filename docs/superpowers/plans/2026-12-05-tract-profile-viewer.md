@@ -233,12 +233,15 @@ git add README.md index.html docs && git commit -m "Tract-profile viewer: design
   - `computeProfile(streamlines: number[][][], values: number[][], { nodes=100 } = {}) -> { mean:number[], sd:number[], core:number[][], axisLabels:[string,string], count:number }`
     - `values[i][j]` is the map value at `streamlines[i][j]`. Resample the
       values along with the points, interpolating linearly by arc length.
-    - Orient: flip each streamline whose node-1 point is nearer the reference
-      streamline's last node than its first. Then orient the whole bundle so
-      that node 1 is at the negative end of the dominant RAS axis of
+    - Orient (R5, R6): the reference is the longest streamline. Flip each
+      streamline when its resampled path is closer, node by node, to the
+      reversed reference than to the reference as is (whole-streamline
+      orientation, as dipy `orient_by_streamline`). Then orient the whole
+      bundle so that node 1 is at the negative end of the dominant RAS axis of
       core[last] − core[0].
     - Weights per node:
-      - covariance of node positions across streamlines, plus 1e-6·I;
+      - population covariance (ddof=0, R7) of node positions across
+        streamlines, plus 1e-6·I;
       - Mahalanobis distance d;
       - w = exp(−d²/2), normalised over the streamlines with finite values.
     - Mean = Σ w·v. SD = √(Σ w·(v−mean)²).
@@ -419,11 +422,13 @@ Behaviour:
 
 **Files:**
 - Create: `scripts/dev-proxy.mjs`, a local static server that forwards
-  `/api/*` to `https://brainlife.io/api/*`. Document it in the README.
+  `/api/warehouse/*` to `https://brainlife.io/api/warehouse/*` with the token
+  injected server-side (R12). Document it in the README.
 
 - [ ] **Step 1: Run against project `5f6cc0816bbee389b59a1819`.**
-  - The user signs in to brainlife.io and copies the token into the page's
-    `localStorage.jwt`, on the proxy origin.
+  - The user signs in to brainlife.io and saves the token to
+    `~/.config/brainlife/jwt`; the dev proxy injects it server-side (R12), so
+    the page needs no token of its own.
   - Pick one subject's WMC dataset id. Open the viewer with
     `{tracts, surfaces, dataset_id}`.
   - The tracts can be built by the proxy page from `tracts/tracts.json`
@@ -436,3 +441,39 @@ Behaviour:
 - [ ] **Step 3: Open the PR** to main of `brainlife/ui-tractprofile-viewer`,
   with review requested from tjgrafft and anibalsolon. Link Taylor's
   entry-point decision on ui-wmc-niivue-visualizer#1.
+
+## Decisions after review
+
+Rulings made while building and reviewing, which override the text above where they differ:
+
+- R1 startWmcViewer returns groupColors; series coloured with bundlePalette.
+- R2 map menu, layout switch and downloads in the left panel; right panel holds the plot.
+- R3 controller did repo setup; .pw-8768 config and .superpowers/ gitignored.
+- R4 test-only window.__viewer when window.__exposeViewer.
+- R5 flip reference = longest streamline.
+- R6 whole-streamline orientation (dipy orient_by_streamline) replaces the node-1 rule.
+- R7 population covariance (ddof=0), as pyAFQ.
+- R8 reference CSV: drop coords, *_sd, *_inverse_* columns; <m>_mean read as <m>.
+- R9 plot look details (colours, legend, 1-2-5 ticks, X ticks 1/25/50/75/100, dashed 5 4, empty message).
+- R10 committed local demo under demo/ with synthetic data.
+- R11 plot ratio 3:2 landscape; profile viewer opens on 3D only (user request).
+- R12 dev proxy injects the token from ~/.config/brainlife/jwt server-side.
+- R13 default map = closest create_date to the WMC; dated labels.
+- R14 legend below the plot; start with the first 4 tracts ticked.
+- R15 bundle fetch concurrency 6.
+- R16 reference-mismatch note (> 0.1 × reference range on average).
+
+Final whole-branch review (same rulings, applied in the code):
+
+- Downloads come back only after the tracts are recoloured for the new map, and
+  a download waits for any tract rebuild in progress.
+- A WMC whose bundles and TRX disagree on the point count gets no profiles
+  ("Profiles unavailable: tract data mismatch"): fail closed.
+- The plot (and so every export) names the reference dataset in a dashed legend
+  entry and carries the R16 note as a small text line.
+- The y-axis left margin is sized from the longest tick label.
+- Only the map on show is in the Colour menu; a map that fails keeps the
+  previous one on show; the reference warning clears when a later load succeeds.
+- A zero `scl_slope` ignores both slope and intercept; percentiles use a typed
+  sort; a tractmeasures CSV is narrowed to the WMC's subject.
+- The dev proxy forwards only `/api/warehouse/*` and refuses same-site requests.

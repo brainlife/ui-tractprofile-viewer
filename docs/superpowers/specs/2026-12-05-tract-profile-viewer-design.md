@@ -82,7 +82,8 @@ makes publication styling and vector export harder.
     `{ tracts, surfaces }` that `tractview.vue` already builds, plus
     `dataset_id`, the WMC dataset's id.
   - The viewer reads the sign-in token from `localStorage.jwt`, as tractview
-    does.
+    does. For local checks against real data, the dev proxy injects the token
+    server-side instead (R12), so no token reaches the page.
   - The viewer calls the warehouse API at the same origin (`/api/warehouse`):
     1. `GET /dataset?find={"_id": dataset_id}` gives the project,
        `meta.subject` and `meta.session`.
@@ -133,13 +134,15 @@ makes publication styling and vector export harder.
     through the inverse of the NIfTI affine and sampled with trilinear
     interpolation. Values outside the volume become NaN.
   - The samples become a per-vertex scalar on the tract TRX, so the existing
-    Colour control can show "FA (per point)" with its colormap and range.
+    Colour control can show "<map label> (per point)" with its colormap and
+    range.
   - Default colormap: inferno. Default range: the 2nd to 98th percentile of
     the tract samples.
 - **Profile computation.** Per tract, AFQ-style (pyAFQ `afq_profile` with
   Gaussian weights):
   - resample each streamline to 100 nodes by equal arc length;
-  - flip streamlines so they share one orientation;
+  - flip streamlines so they share one orientation (whole-path distance to
+    the longest streamline, R5/R6);
   - core = per-node mean position;
   - weight each streamline at each node by a Gaussian of its Mahalanobis
     distance from the core;
@@ -206,3 +209,39 @@ makes publication styling and vector export harder.
 - Plot tick choices and legend placement.
 - How to load the NIfTI for sampling: NiiVue's loader, or a minimal reader.
 - Test fixtures (synthetic straight bundles with known values for the math).
+
+## Decisions after review
+
+Rulings made while building and reviewing, which override the text above where they differ:
+
+- R1 startWmcViewer returns groupColors; series coloured with bundlePalette.
+- R2 map menu, layout switch and downloads in the left panel; right panel holds the plot.
+- R3 controller did repo setup; .pw-8768 config and .superpowers/ gitignored.
+- R4 test-only window.__viewer when window.__exposeViewer.
+- R5 flip reference = longest streamline.
+- R6 whole-streamline orientation (dipy orient_by_streamline) replaces the node-1 rule.
+- R7 population covariance (ddof=0), as pyAFQ.
+- R8 reference CSV: drop coords, *_sd, *_inverse_* columns; <m>_mean read as <m>.
+- R9 plot look details (colours, legend, 1-2-5 ticks, X ticks 1/25/50/75/100, dashed 5 4, empty message).
+- R10 committed local demo under demo/ with synthetic data.
+- R11 plot ratio 3:2 landscape; profile viewer opens on 3D only (user request).
+- R12 dev proxy injects the token from ~/.config/brainlife/jwt server-side.
+- R13 default map = closest create_date to the WMC; dated labels.
+- R14 legend below the plot; start with the first 4 tracts ticked.
+- R15 bundle fetch concurrency 6.
+- R16 reference-mismatch note (> 0.1 × reference range on average).
+
+Final whole-branch review (same rulings, applied in the code):
+
+- Downloads come back only after the tracts are recoloured for the new map, and
+  a download waits for any tract rebuild in progress.
+- A WMC whose bundles and TRX disagree on the point count gets no profiles
+  ("Profiles unavailable: tract data mismatch"): fail closed.
+- The plot (and so every export) names the reference dataset in a dashed legend
+  entry and carries the R16 note as a small text line.
+- The y-axis left margin is sized from the longest tick label.
+- Only the map on show is in the Colour menu; a map that fails keeps the
+  previous one on show; the reference warning clears when a later load succeeds.
+- A zero `scl_slope` ignores both slope and intercept; percentiles use a typed
+  sort; a tractmeasures CSV is narrowed to the WMC's subject.
+- The dev proxy forwards only `/api/warehouse/*` and refuses same-site requests.

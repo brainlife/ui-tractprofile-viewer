@@ -25,12 +25,12 @@
 | 🧭 **What** | Static web viewer opened by brainlife.io for a dataset; the parent page sets `window.config` (datatype, URL, filename) and the viewer loads it |
 | 🧠 **Datatypes** | NIfTI volumes (incl. `neuro/microscopy/nifti`), `neuro/mask` (nearest-neighbour), tractograms (`neuro/track/trx`, `trk`, `tck`, `neuro/tcks`), white matter classifications (`neuro/wmc`), `neuro/csd` (FOD glyph overlay) |
 | 🧱 **Stack** | [NiiVue](https://github.com/niivue/niivue) `1.0.0-rc.238` (WebGL2) · plain ES modules bundled by `build.mjs` · Node test runner · Playwright |
-| 🌐 **Served from** | The warehouse UI at `/ui/niivue/`, wrapped by `ui/src/datauis/nifti.vue` in [warehouse-next](https://github.com/brainlife/warehouse-next) |
+| 🌐 **Served from** | The warehouse UI under its own path, for example `/ui/tractprofile/` (the path is Taylor's call, see [ui-wmc-niivue-visualizer#1](https://github.com/brainlife/ui-wmc-niivue-visualizer/issues/1)), opened by [warehouse-next](https://github.com/brainlife/warehouse-next) for `neuro/wmc` datasets (see [Warehouse integration](#warehouse-integration)) |
 
 ## 🚀 Quick start
 
 ```bash
-git clone https://github.com/brainlife/ui-niivue && cd ui-niivue
+git clone https://github.com/brainlife/ui-tractprofile-viewer && cd ui-tractprofile-viewer
 npm ci
 npm run build          # regenerates the checked-in dist/index.js
 npm start              # dev server (web-dev-server) with watch
@@ -149,12 +149,21 @@ window.config = {
   ("Show all" ticks the rest), and opens the brain on 3D only.
 - WMC bundle files are fetched six at a time, keeping their order.
 - Choosing a map samples it (trilinear, world RAS mm) at every tract point once.
-  The same samples colour the tracts ("FA (per point)", inferno, 2nd–98th
-  percentile) and feed the profiles, so the two always agree. Samples and
-  profiles are cached per map dataset, so switching back does not refetch.
+  The same samples colour the tracts (Colour shows "<map label> (per point)",
+  for example "FA (fsl) (per point)"; inferno, 2nd–98th percentile) and feed the
+  profiles, so the two always agree. Only the map on show is in the Colour menu.
+  Samples and profiles are cached per map dataset, so switching back does not
+  refetch. If a map fails to load, the banner says so and the previous map stays
+  on show (menu, colouring and plot).
+- A tractmeasures CSV with a `subjectID` column is narrowed to the WMC's subject
+  (`sub-01` matches `01`) before its reference lines are read.
 - While a map loads, the brain, plot and downloads stay on the previous map; they
-  switch together once the new map and its reference lines are ready (downloads
-  are disabled in between).
+  switch together once the new map and its reference lines are ready and the
+  tracts are recoloured (downloads are disabled in between, and a download waits
+  for any tract rebuild in progress).
+- If the WMC bundles and the TRX built from them disagree on the number of points,
+  the banner reads "Profiles unavailable: tract data mismatch" and there is no
+  map menu, plot or download (the tracts still show).
 - The plot is landscape (3:2, sized from the panel width; One per tract uses 3:2
   panels in a grid that grows downward, and the panel scrolls). In Combined the
   legend flows below the plot, so many tracts never shrink it. Exports use the
@@ -164,10 +173,20 @@ window.config = {
   weights on the Mahalanobis distance from the core, mean with ±1 and ±2 SD
   bands). A dashed line is the newest tract-profile dataset with a column for the
   map, matched to bundles by name (exactly, then ignoring case, spaces and
-  underscores); the note under the plot names that dataset. When a visible
-  tract's computed mean is, on average, more than a tenth of the reference's
-  range away from it, a second note names those tracts: the map may come from a
-  different pipeline.
+  underscores); the note under the plot, and a dashed legend entry in the plot
+  and its exports, names that dataset. When a visible tract's computed mean is,
+  on average, more than a tenth of the reference's range away from it, a second
+  note names those tracts (the map may come from a different pipeline); the
+  exported figure carries it as a small note line.
+- **Methods.** Each streamline's values are sampled at its vertices (trilinear)
+  and interpolated by arc length to 100 equally spaced nodes. Streamlines are
+  oriented to the longest streamline by whole-path distance (as dipy's
+  `orient_by_streamline`). At each node the weights are Gaussian, exp(−d²/2), on
+  the Mahalanobis distance d of each streamline's node from the core (the mean
+  node position), with the population covariance of the node positions plus
+  1e-6·I (as pyAFQ). The profile is the weighted mean and weighted SD over the
+  streamlines with a finite value at that node. Node 1 is at the negative end
+  (left, posterior or inferior) of the dominant RAS axis of the core.
 - If over 20% of a tract's samples fall outside the map or on zeros, the banner
   says the map may not be in the same space as the named tracts.
 - **PNG** is the brain view (rendered at 3x) beside the plot, on white. **SVG**
@@ -183,6 +202,21 @@ open http://localhost:8000/demo/profile.html
 ```
 
 `node demo/make-demo.mjs` regenerates the demo data.
+
+### Warehouse integration
+
+To open WMC datasets in this viewer from brainlife.io:
+
+- Register the viewer in warehouse-next for the `neuro/wmc` datatype, served
+  from its own path (for example `/ui/tractprofile/`; Taylor decides, see
+  [ui-wmc-niivue-visualizer#1](https://github.com/brainlife/ui-wmc-niivue-visualizer/issues/1)).
+- The WMC wrapper passes `dataset_id` (the WMC dataset's id) in `window.config`
+  alongside the `{ tracts, surfaces }` it already builds for tractview.
+- Without `dataset_id` the page falls back to the plain WMC viewer (tracts and
+  surfaces, no map menu or plot).
+- The page calls the warehouse API at the same origin (`/api/warehouse`, or
+  `config.api`) with the user's `localStorage.jwt`; maps and profiles must be on
+  s3fs storage to be streamed by `viz-file`.
 
 ### Size budget
 
@@ -250,9 +284,12 @@ The Tracts and 3D brain boxes appear only for tract datatypes.
 ### Checking against real brainlife data
 
 `scripts/dev-proxy.mjs` serves this repo on `http://127.0.0.1:8003` (`PORT` to
-change) and forwards `/api/*` to `https://brainlife.io/api/*`, adding the
-token server-side so it never appears in a page, URL or log (the log shows
-method, path and status only). Requests with a Host other than `127.0.0.1:PORT` or `localhost:PORT` are refused, and `/api/*` takes GET and HEAD from the same origin only. The token is read from `~/.config/brainlife/jwt`
+change) and forwards `/api/warehouse/*` to `https://brainlife.io/api/warehouse/*` (other
+`/api` paths get 404), adding the token server-side so it never appears in a
+page, URL or log (the log shows method, path and status only). Requests with a
+Host other than `127.0.0.1:PORT` or `localhost:PORT` are refused, and
+`/api/warehouse/*` takes GET and HEAD from the same origin only (cross-site and
+same-site requests are refused). The token is read from `~/.config/brainlife/jwt`
 (or the file named by `BRAINLIFE_JWT_FILE`). After signing in at
 brainlife.io, copy `localStorage.jwt` from that tab and run:
 
