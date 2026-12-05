@@ -1,5 +1,5 @@
 import { DEFAULT_BUDGET_BYTES, formatSize, planLoad, tractFiles } from "./tract-config.js";
-import { parseWmcBundle, wmcGroupColor, wmcTrx, withJwt } from "./wmc.js";
+import { mapConcurrent, parseWmcBundle, wmcGroupColor, wmcTrx, withJwt } from "./wmc.js";
 import { BUNDLE_SHADE, bundleColormapName, bundlePalette, bundleShadeColormap, bundleShadeValues, scalarChoices, tractOptionsFor, ungroupedGroup } from "./tract-controls.js";
 
 function ensureBanner() {
@@ -33,20 +33,25 @@ export async function startWmcViewer(nv, meshLoader, config) {
   const entries = Array.isArray(config.tracts) ? config.tracts : config.tracts ? [config.tracts] : [];
   const bundles = [], failed = [], groupColors = {};
   const progress = bannerLine("wmc");
-  for (const [i, entry] of entries.entries()) {
-    progress.textContent = `Loading bundles ${i + 1} / ${entries.length}`;
-    const name = entry.name || entry.filename || `bundle ${i + 1}`;
-    try {
-      const response = await fetch(withJwt(entry.url, jwt));
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      bundles.push({ name, streamlines: parseWmcBundle(await response.json(), entry.coordinateLayout) });
-      const color = wmcGroupColor(entry.color);
-      if (color) groupColors[name] = color;
-    } catch (error) {
-      console.error(`Unable to load WMC bundle ${name}:`, error);
+  const nameOf = (entry, i) => entry.name || entry.filename || `bundle ${i + 1}`;
+  // Six at a time (a WMC can hold 60+ bundles); the bundles keep the manifest order.
+  progress.textContent = `Loading bundles 0 / ${entries.length}`;
+  const results = await mapConcurrent(entries, 6, async entry => {
+    const response = await fetch(withJwt(entry.url, jwt));
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return parseWmcBundle(await response.json(), entry.coordinateLayout);
+  }, done => { progress.textContent = `Loading bundles ${done} / ${entries.length}`; });
+  results.forEach((result, i) => {
+    const entry = entries[i], name = nameOf(entry, i);
+    if (!result.ok) {
+      console.error(`Unable to load WMC bundle ${name}:`, result.error);
       failed.push(name);
+      return;
     }
-  }
+    bundles.push({ name, streamlines: result.value });
+    const color = wmcGroupColor(entry.color);
+    if (color) groupColors[name] = color;
+  });
   progress.textContent = failed.length ? `Could not load: ${failed.join(", ")}` : "";
   if (!failed.length) progress.remove();
   let viewer;
@@ -485,6 +490,12 @@ function createTractControls(nv) {
     for (const callback of listeners) callback();
   }
   const visibleGroups = () => state().visibleGroups;
+  // Tick exactly these groups (as if clicked), e.g. a few to start with on a big WMC.
+  function setVisibleGroups(names) {
+    if (!groups) return;
+    groups.checks.forEach((cb, i) => { cb.checked = names.includes(groups.names[i]); });
+    return groupsChanged();
+  }
 
   // Colour a mesh by a per-point scalar computed outside the file (a TRX mesh from NiiVue).
   function addScalar(mesh, name, values, { calMin, calMax, colormap = "inferno" }) {
@@ -577,5 +588,5 @@ function createTractControls(nv) {
   byId("fiberOpacity").addEventListener("input", applyOpacity);
   byId("fiberOpacity").addEventListener("change", applyOpacity);
 
-  return { register, unregister, apply, loadOptions, addScalar, visibleGroups, onChange: callback => { listeners.push(callback); } };
+  return { register, unregister, apply, loadOptions, addScalar, visibleGroups, setVisibleGroups, onChange: callback => { listeners.push(callback); } };
 }

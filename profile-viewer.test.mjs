@@ -1,11 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { figureFilename, mapOptionLabel, matchTract, measureFor, plotHeight, streamlineValues, vertexRanges, yLabelFor } from './profile-viewer.js';
+import { defaultMap, figureFilename, mapOptionLabel, matchTract, measureFor, plotHeight, referenceMismatch, scalarName, streamlineValues, vertexRanges, yLabelFor } from './profile-viewer.js';
 import { composeSvg } from './export.js';
 
-test('map menu labels add the datatype tags only when there are some', () => {
+test('map menu labels add the datatype tags only when there are some, then the creation date', () => {
   assert.equal(mapOptionLabel({ label: 'FA', tags: [] }), 'FA');
   assert.equal(mapOptionLabel({ label: 'FA', tags: ['single_shell', 'dipy'] }), 'FA (single_shell, dipy)');
+  assert.equal(mapOptionLabel({ label: 'FA', tags: ['fsl'], create_date: '2021-09-24T15:02:11.000Z' }), 'FA (fsl) · 2021-09-24');
+  assert.equal(mapOptionLabel({ label: 'FA', tags: [], create_date: '2021-09-24T15:02:11.000Z' }), 'FA · 2021-09-24');
+  // The brain's scalar keeps the short name (no date).
+  assert.equal(scalarName({ label: 'FA', tags: ['fsl'], create_date: '2021-09-24' }), 'FA (fsl)');
+});
+
+test('the default map is the one created closest to the WMC, ties going to the newest', () => {
+  const m = (id, date, extra = {}) => ({ key: 'fa', datasetId: id, create_date: date, available: true, ...extra });
+  const maps = [m('new', '2026-01-01'), m('mid', '2021-10-01'), m('near-unavailable', '2021-09-25', { available: false }), m('old', '2020-01-01'),
+    { ...m('md-near', '2021-09-24'), key: 'md' }];
+  assert.equal(defaultMap(maps, '2021-09-24').datasetId, 'mid');      // FA is the first key; unavailable ones are skipped
+  assert.equal(defaultMap([m('a', '2021-09-20'), m('b', '2021-09-28')], '2021-09-24').datasetId, 'b');   // tie → newest
+  assert.equal(defaultMap(maps, undefined).datasetId, 'new');          // no WMC date: the newest, as before
+  assert.equal(defaultMap([m('x', '2021-01-01', { available: false })], '2021-01-01'), undefined);
+});
+
+test('a computed profile differs from its reference when the mean gap exceeds a tenth of the reference range', () => {
+  const ref = Array.from({ length: 100 }, (_, i) => 0.3 + i * 0.004);     // range 0.396
+  assert.equal(referenceMismatch(ref.map(v => v + 0.02), ref), false);
+  assert.equal(referenceMismatch(ref.map(v => v - 0.06), ref), true);
+  // Only nodes where both are finite count.
+  const holes = ref.map((v, i) => (i < 50 ? NaN : v - 0.06));
+  assert.equal(referenceMismatch(holes, ref), true);
+  assert.equal(referenceMismatch(ref.map(() => NaN), ref), false);
+  assert.equal(referenceMismatch(ref, undefined), false);
 });
 
 test('Y label gives the map name and units where known', () => {

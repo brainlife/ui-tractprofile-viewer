@@ -234,7 +234,15 @@
       font-size: 11px;
       padding-top: 4px;
     }
-    #profileNote:empty { display: none; }
+    #profileNote:empty, #profileWarning:empty { display: none; }
+    #profileWarning {
+      margin-top: 6px;
+      padding: 6px 8px;
+      border-radius: var(--radius);
+      background: rgba(208, 73, 79, 0.1);
+      color: var(--error);
+      font-size: 11px;
+    }
     @media (max-width: 900px) {
       #workspace { flex-direction: column; }
       #canvas-container { flex: 1 1 55%; min-height: 280px; }
@@ -406,6 +414,7 @@
   <aside id="profilePanel" hidden>
     <div id="profilePlot"></div>
     <div id="profileNote"></div>
+    <div id="profileWarning" role="status"></div>
   </aside>
   </div>
 

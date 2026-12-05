@@ -15,7 +15,9 @@ const count = (s, re) => (s.match(re) || []).length;
 test('combined: one mean path, 2 SD band 0.12 and 1 SD band 0.22 per series', () => {
   const s = renderProfilePlot({ series: [A, B], yLabel: 'FA', xLabels: ['posterior', 'anterior'] });
   assert.match(s, /^<svg [^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
-  assert.match(s, /viewBox="0 0 520 360"/);
+  // Two series: the legend row sits below the 520 x 360 plot, so the SVG is taller.
+  assert.match(s, /viewBox="0 0 520 \d+"/);
+  assert.ok(Number(s.match(/viewBox="0 0 520 (\d+)"/)[1]) > 360);
   assert.equal(count(s, /class="mean"/g), 2);
   assert.equal(count(s, /class="band-2sd"[^>]*fill-opacity="0.12"/g), 2);
   assert.equal(count(s, /class="band-1sd"[^>]*fill-opacity="0.22"/g), 2);
@@ -77,4 +79,23 @@ test('legend only for more than one series in combined', () => {
   assert.ok(!one.includes('class="legend"'));
   assert.ok(two.includes('class="legend"'));
   assert.ok(!mult.includes('class="legend"'));
+});
+
+test('the legend flows below the plot and never shrinks it', () => {
+  const many = Array.from({ length: 30 }, (_, i) => mk(`Tract number ${i + 1}`, [i * 8, 100, 200 - i * 6], 0.3 + i * 0.01));
+  const axis = svg => svg.match(/<g class="axis">\s*<line x1="[\d.]+" y1="([\d.]+)" x2="[\d.]+" y2="([\d.]+)"/).slice(1).map(Number);
+  const height = svg => Number(svg.match(/<svg [^>]*\sheight="([\d.]+)"/)[1]);
+  const two = renderProfilePlot({ series: [A, B], yLabel: 'FA', xLabels: ['', ''], width: 600, height: 400 });
+  const thirty = renderProfilePlot({ series: many, yLabel: 'FA', xLabels: ['', ''], width: 600, height: 400 });
+  assert.deepEqual(axis(two), axis(thirty));             // same y-axis line: same plot area
+  assert.ok(height(thirty) > height(two));
+  assert.ok(height(two) > 400);
+  // Every legend entry lies below the plot area (and its x-axis title).
+  for (const svg of [two, thirty]) {
+    const ys = [...svg.match(/<g class="legend">.*?<\/g>/s)[0].matchAll(/<rect x="[\d.]+" y="([\d.]+)"/g)].map(m => Number(m[1]));
+    assert.ok(ys.length > 0 && ys.every(y => y >= 400 - 1));
+    assert.ok(ys.every(y => y < height(svg)));
+  }
+  // One series: no legend, the plot alone.
+  assert.equal(height(renderProfilePlot({ series: [A], yLabel: 'FA', xLabels: ['', ''], width: 600, height: 400 })), 400);
 });

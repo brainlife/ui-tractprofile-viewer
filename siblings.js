@@ -24,7 +24,8 @@ export async function findSiblings({ api, jwt, datasetId, fetchImpl = fetch }) {
   if (!wmc) throw new Error('dataset not found');
   const subject = wmc.meta?.subject;
   const session = wmc.meta?.session;
-  if (!subject) return { subject, session, maps: [], profiles: [] };
+  const create_date = wmc.create_date;   // the viewer defaults to the map made closest to the WMC
+  if (!subject) return { subject, session, create_date, maps: [], profiles: [] };
 
   const names = [...Object.keys(MAP_TABLE), 'neuro/tractmeasures', 'neuro/tractprofile'];
   const datatypes = (await get('datatype', { find: { name: { $in: names } }, select: 'name' })).datatypes ?? [];
@@ -36,7 +37,7 @@ export async function findSiblings({ api, jwt, datasetId, fetchImpl = fetch }) {
   });
   const same = datasets.filter(d => !d.removed && (!session || d.meta?.session === session));
 
-  // One entry per dataset per key, newest dataset first (the first per key is the default).
+  // One entry per dataset per key, newest dataset first.
   const byNewest = (a, b) => new Date(b.create_date) - new Date(a.create_date);
   const maps = [];
   for (const [datatype, keys] of Object.entries(MAP_TABLE)) {
@@ -44,7 +45,7 @@ export async function findSiblings({ api, jwt, datasetId, fetchImpl = fetch }) {
     for (const key of keys) {
       for (const d of candidates) {
         maps.push({
-          key, label: MAP_LABELS[key], datasetId: d._id, tags: d.datatype_tags ?? [],
+          key, label: MAP_LABELS[key], datasetId: d._id, tags: d.datatype_tags ?? [], create_date: d.create_date,
           available: isS3fs(d), url: fileUrl(d._id, `${key}.nii.gz`),
         });
       }
@@ -65,5 +66,5 @@ export async function findSiblings({ api, jwt, datasetId, fetchImpl = fetch }) {
   });
 
   profiles.sort((a, b) => new Date(b.create_date) - new Date(a.create_date));
-  return { subject, session, maps, profiles };
+  return { subject, session, create_date, maps, profiles };
 }

@@ -119,3 +119,20 @@ export function wmcTrx(bundles) {
     ...groups.map(([name, ids]) => [`groups/${groupFileName(name)}.uint32`, bytes(Uint32Array.from(ids))]),
   ]);
 }
+
+// Run fn(item, index) over items with at most `limit` running at once. Results keep the
+// items' order: { ok: true, value } or { ok: false, error }. onSettled(done) after each one.
+export async function mapConcurrent(items, limit, fn, onSettled = () => {}) {
+  const results = new Array(items.length);
+  let next = 0, done = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      try { results[index] = { ok: true, value: await fn(items[index], index) }; }
+      catch (error) { results[index] = { ok: false, error }; }
+      onSettled(++done);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}

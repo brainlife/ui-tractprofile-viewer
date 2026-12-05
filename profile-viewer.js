@@ -17,7 +17,44 @@ import { exportFigure } from './export.js';
 
 const OUTSIDE_LIMIT = 0.2;   // spec: warn when over 20% of a tract's samples are outside or zero
 
-export const mapOptionLabel = map => (map.tags?.length ? `${map.label} (${map.tags.join(', ')})` : map.label);
+const day = date => (date ? String(date).slice(0, 10) : '');
+const tagged = (name, tags) => (tags?.length ? `${name} (${tags.join(', ')})` : name);
+// The brain's scalar name ("FA (fsl)"); menu labels add the dataset's creation date, since
+// a subject can have many map datasets with the same tags ("FA (fsl) · 2021-09-24").
+export const scalarName = map => tagged(map.label, map.tags);
+export const mapOptionLabel = map => scalarName(map) + (map.create_date ? ` \u00b7 ${day(map.create_date)}` : '');
+export const profileLabel = entry => tagged(entry.datatype, entry.tags) + (entry.create_date ? ` \u00b7 ${day(entry.create_date)}` : '');
+
+// The map loaded at start: of the first key's available datasets, the one created closest
+// to the WMC (the same pipeline run, most likely); ties, or no WMC date, go to the newest.
+export function defaultMap(maps, wmcDate) {
+  const available = maps.filter(map => map.available);
+  const candidates = available.filter(map => map.key === available[0]?.key);
+  const time = date => new Date(date).getTime();
+  const target = time(wmcDate);
+  let best;
+  for (const map of candidates) {
+    if (!best) { best = map; continue; }
+    const gap = Number.isFinite(target) ? Math.abs(time(map.create_date) - target) : 0;
+    const bestGap = Number.isFinite(target) ? Math.abs(time(best.create_date) - target) : 0;
+    if (gap < bestGap || (gap === bestGap && time(map.create_date) > time(best.create_date))) best = map;
+  }
+  return best;
+}
+
+// A computed profile disagrees with its reference when their mean absolute gap, over nodes
+// where both are finite, exceeds a tenth of the reference's range.
+export function referenceMismatch(mean, reference) {
+  if (!reference) return false;
+  const finite = reference.filter(Number.isFinite);
+  if (!finite.length) return false;
+  const range = Math.max(...finite) - Math.min(...finite);
+  let sum = 0, n = 0;
+  for (let i = 0; i < reference.length; i++) {
+    if (Number.isFinite(mean[i]) && Number.isFinite(reference[i])) { sum += Math.abs(mean[i] - reference[i]); n++; }
+  }
+  return n > 0 && sum / n > 0.1 * range;
+}
 export const yLabelFor = key => (MAP_UNITS[key] ? `${MAP_LABELS[key]} (${MAP_UNITS[key]})` : MAP_LABELS[key] ?? key);
 export const figureFilename = (subject, key, ext) => `${subject || 'tracts'}_${MAP_LABELS[key] ?? key}_tractprofiles.${ext}`;
 
@@ -99,6 +136,7 @@ export async function startProfileViewer(nv, meshLoader, config) {
   const ui = {
     controls: byId('profileControls'), select: byId('mapSelect'), layout: byId('plotLayout'),
     png: byId('downloadPng'), svg: byId('downloadSvg'), panel: byId('profilePanel'), plot: byId('profilePlot'), note: byId('profileNote'),
+    warning: byId('profileWarning'),
   };
   ui.controls.hidden = false;
   // Downloads stay off while a map loads, so a figure never pairs one map's brain with another's plot.
@@ -133,8 +171,10 @@ export async function startProfileViewer(nv, meshLoader, config) {
   }
   if (!maps.length) ui.select.add(Object.assign(new Option(lookupFailed ? 'Maps unavailable' : 'No maps found for this subject', ''), { disabled: true }));
   ui.select.disabled = !maps.length;
-  const firstAvailable = maps.find(map => map.available);
+  const firstAvailable = defaultMap(maps, siblings.create_date);
   ui.panel.hidden = !firstAvailable;
+  // A big WMC starts with a few tracts, so the brain and the plot stay readable.
+  if (groupNames.length > 4) await controls.setVisibleGroups(groupNames.slice(0, 4));
   nv.resize();
 
   // Caches: samples per map dataset+key, profiles per map+tract, profile datasets and
@@ -204,6 +244,7 @@ export async function startProfileViewer(nv, meshLoader, config) {
     if (!active) {
       ui.plot.replaceChildren();
       ui.note.textContent = '';
+      ui.warning.textContent = '';
       svgMarkup = '';
       setDownloads(false);
       return;
@@ -231,8 +272,10 @@ export async function startProfileViewer(nv, meshLoader, config) {
     svgMarkup = renderProfilePlot({ series, layout, yLabel: yLabelFor(map.key), xLabels, width, height });
     ui.plot.innerHTML = svgMarkup;
     const shownRefs = refs && series.some(s => s.reference);
-    ui.note.textContent = shownRefs
-      ? `Dashed: ${refs.entry.datatype}${refs.entry.tags.length ? ` (${refs.entry.tags.join(', ')})` : ''}, ${String(refs.entry.create_date ?? '').slice(0, 10)}`
+    ui.note.textContent = shownRefs ? `Dashed: ${profileLabel(refs.entry)}` : '';
+    const differing = series.filter(s => referenceMismatch(s.mean, s.reference)).map(s => s.name);
+    ui.warning.textContent = differing.length
+      ? `Computed ${MAP_LABELS[map.key] ?? map.key} profiles differ from ${profileLabel(refs.entry)} for: ${differing.join(', ')} \u2014 the map may come from a different pipeline.`
       : '';
     setDownloads(series.length > 0);
   }
@@ -253,7 +296,7 @@ export async function startProfileViewer(nv, meshLoader, config) {
       if (mine !== request) return;
       loading = false;
       setStatus('map', '');
-      void controls.addScalar(mesh, label, sample.values, { calMin: sample.range[0], calMax: sample.range[1], colormap: 'inferno' });
+      void controls.addScalar(mesh, scalarName(map), sample.values, { calMin: sample.range[0], calMax: sample.range[1], colormap: 'inferno' });
       setStatus('space', sample.outside.length ? `${label} may not be in the same space as the tracts: ${sample.outside.join(', ')}` : '');
       active = { map, sample, refs };
       replot();

@@ -123,3 +123,18 @@ test('without a token sends no Authorization header and no at= (a proxy adds bot
   if (p) { assert.ok(!p.listUrl.includes('at=')); assert.ok(!p.fileUrl('x').includes('at=')); }
   assert.ok(f.calls.every(c => !c.url.includes('at=')));
 });
+
+test('returns the WMC create_date, and each map entry its dataset create_date', async () => {
+  const f = fake({ subject: '01', session: '1' });
+  const fetchImpl = async (url, opts) => {
+    const res = await f.fetchImpl(url, opts);
+    if (!decodeURIComponent(String(url)).includes('"_id"')) return res;
+    const body = await res.json();
+    body.datasets[0].create_date = '2021-09-24T10:00:00Z';
+    return { ...res, json: async () => body };
+  };
+  const r = await findSiblings({ api: '/api/warehouse', jwt: 'T', datasetId: 'W', fetchImpl });
+  assert.equal(r.create_date, '2021-09-24T10:00:00Z');
+  assert.ok(r.maps.length > 0);
+  assert.ok(r.maps.every(m => m.create_date === '2026-01-01'));
+});

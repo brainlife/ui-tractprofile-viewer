@@ -115,21 +115,22 @@ export function renderProfilePlot({
   series, layout = 'combined', yLabel = '', xLabels = ['', ''], width = 520, height = 360,
   font = 'DM Sans, system-ui, sans-serif',
 }) {
-  const head = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="${esc(font)}">`;
-  const bg = `<rect class="background" x="0" y="0" width="${width}" height="${height}" fill="#ffffff"/>`;
+  // `height` is the plot (axes and titles); a combined legend adds rows below it, so a
+  // long legend never shrinks the plot. data-plot-height records the plot's own height.
+  const open = (total) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${total}" width="${width}" height="${total}" data-plot-height="${height}" font-family="${esc(font)}">`;
+  const bg = (total) => `<rect class="background" x="0" y="0" width="${width}" height="${total}" fill="#ffffff"/>`;
   if (!series || !series.length) {
-    return `${head}\n${bg}\n<text class="empty" x="${width / 2}" y="${height / 2}" text-anchor="middle" font-size="14" fill="${MUTED}">Select a tract to see its profile</text>\n</svg>`;
+    return `${open(height)}\n${bg(height)}\n<text class="empty" x="${width / 2}" y="${height / 2}" text-anchor="middle" font-size="14" fill="${MUTED}">Select a tract to see its profile</text>\n</svg>`;
   }
   const [y0, y1] = yRange(series);
   const ticks = niceTicks(y0, y1);
   const size = 11;
-  const out = [head, bg];
+  const out = [];
   const yTitleX = 14, xTitleY = height - 8;
   const xLab = xLabels || ['', ''];
 
   let cells; // [{ x, y, w, h, series, title }]
-  let top = 8;
-  let legend = '';
+  let legend = '', total = height;
   if (layout === 'multiples') {
     const cols = Math.ceil(Math.sqrt(series.length));
     const rows = Math.ceil(series.length / cols);
@@ -139,7 +140,7 @@ export function renderProfilePlot({
   } else {
     if (series.length > 1) {
       const items = [];
-      let lx = 52, ly = 14;
+      let lx = 52, ly = height + 14;
       for (const s of series) {
         const wItem = 22 + s.name.length * 6.2 + 14;
         if (lx + wItem > width && lx > 52) { lx = 52; ly += 16; }
@@ -148,7 +149,7 @@ export function renderProfilePlot({
         lx += wItem;
       }
       legend = `<g class="legend">${items.join('')}</g>`;
-      top = ly + 10;
+      total = ly + 10;
     }
     cells = [{ x: 24, y: 0, w: width - 24, h: height - 22, series, title: null }];
   }
@@ -156,7 +157,7 @@ export function renderProfilePlot({
     const multi = layout === 'multiples';
     out.push(panelSvg(c.series, {
       x: c.x, y: c.y, w: c.w, h: c.h, ml: multi ? 38 : 40, mr: 10,
-      mt: multi ? 26 : Math.max(top, 12), mb: multi ? 38 : 44, y0, y1, ticks, font, size: multi && series.length > 4 ? 9 : size,
+      mt: multi ? 26 : 12, mb: multi ? 38 : 44, y0, y1, ticks, font, size: multi && series.length > 4 ? 9 : size,
       title: c.title, xLabels: xLab,
     }));
   }
@@ -164,5 +165,5 @@ export function renderProfilePlot({
   out.push(`<text class="axis-title" x="${width / 2 + 12}" y="${xTitleY}" text-anchor="middle" font-size="12" fill="${MUTED}">position along tract (node 1–100)</text>`);
   out.push(`<text class="axis-title" transform="translate(${yTitleX} ${(height - 22) / 2}) rotate(-90)" text-anchor="middle" font-size="12" fill="${MUTED}">${esc(yLabel)}</text>`);
   out.push('</svg>');
-  return out.join('\n');
+  return [open(total), bg(total), ...out].join('\n');
 }
