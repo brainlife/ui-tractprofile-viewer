@@ -1019,3 +1019,129 @@ test('a reference far from the computed profile is called out under the plot', a
   await expect(page.locator('#profileWarning')).toBeEmpty();
   expect(errors).toEqual([]);
 });
+
+// Holds the next tract rebuild (setTractOptions) until window.releaseRebuild() is called.
+const HOLD_REBUILD = () => {
+  const nv = window.testViewer, set = nv.setTractOptions.bind(nv);
+  window.releaseRebuild = null;
+  nv.setTractOptions = (...args) => new Promise(resolve => {
+    window.releaseRebuild = () => { nv.setTractOptions = set; resolve(set(...args)); };
+  });
+};
+
+test('after a map switch, downloads stay off until the brain is recoloured', async ({ page }) => {
+  const errors = await openProfileViewer(page);
+  await expect(meanPaths(page)).toHaveCount(2);
+  await expect(page.locator('#downloadPng')).toBeEnabled();
+  await page.evaluate(HOLD_REBUILD);
+  await page.selectOption('#mapSelect', { label: MD });
+  await expect.poll(() => page.evaluate(() => typeof window.releaseRebuild)).toBe('function');
+  await page.waitForTimeout(300);
+  await expect(page.locator('#downloadPng')).toBeDisabled();
+  await expect(page.locator('#downloadSvg')).toBeDisabled();
+  await page.evaluate(() => window.releaseRebuild());
+  await expect(page.locator('#downloadPng')).toBeEnabled();
+  await expect(page.locator('#profilePlot svg .axis-title').last()).toHaveText('MD (mm²/s)');
+  expect(errors).toEqual([]);
+});
+
+test('a download waits for a tract rebuild in progress and pairs the new brain with the new plot', async ({ page }) => {
+  const errors = await openProfileViewer(page);
+  await expect(meanPaths(page)).toHaveCount(2);
+  const downloads = [];
+  page.on('download', d => downloads.push(d));
+  await page.evaluate(HOLD_REBUILD);
+  await page.locator('#tractPanel .tract-row').filter({ hasText: 'CST R' }).locator('input').uncheck();
+  await expect.poll(() => page.evaluate(() => typeof window.releaseRebuild)).toBe('function');
+  await page.click('#downloadSvg');
+  await page.waitForTimeout(400);
+  expect(downloads).toHaveLength(0);
+  await page.evaluate(() => window.releaseRebuild());
+  await expect.poll(() => downloads.length).toBe(1);
+  const svg = readFileSync(await downloads[0].path(), 'utf8');
+  expect(svg.match(/class="mean"/g)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test('bundles that do not match the TRX vertex count give no profiles', async ({ page }) => {
+  // Force a mismatch: the TRX gets one extra streamline the bundle list does not have.
+  await page.route('**/wmc.js', async route => {
+    const body = readFileSync(new URL('../wmc.js', import.meta.url), 'utf8')
+      .replace('export function wmcTrx(bundles) {', "export function wmcTrx(bundles) {\n  bundles = [...bundles, { name: 'extra', streamlines: [[[1, 1, 1], [2, 2, 2]]] }];");
+    await route.fulfill({ contentType: 'text/javascript', body });
+  });
+  const requests = [];
+  const errors = await openProfileViewer(page, { requests });
+  await expect(page.locator('#tractPanel .tract-row')).toHaveCount(3);
+  await expect(page.locator('#tractBanner')).toContainText('Profiles unavailable: tract data mismatch');
+  await expect(page.locator('#profilePanel')).toBeHidden();
+  await expect(page.locator('#profilePlot svg')).toHaveCount(0);
+  await expect(page.locator('#downloadPng')).toBeDisabled();
+  await expect(page.locator('#downloadSvg')).toBeDisabled();
+  await expect(page.locator('#mapSelect')).toBeDisabled();
+  expect(requests.filter(path => path.endsWith('.nii.gz'))).toHaveLength(0);
+  expect(errors).toEqual([]);
+});
+
+test('the plot and the figure name the reference dataset and carry the mismatch note', async ({ page }) => {
+  const offset = 'subjectID,structureID,nodeID,fa\n' +
+    Array.from({ length: 100 }, (_, i) => `01,forceps_minor,${i + 1},${(1.4 + i * 0.022).toFixed(3)}`).join('\n');
+  const errors = await openProfileViewer(page, { csv: { tm1: offset } });
+  await expect(page.locator('#profilePlot svg path.reference')).toHaveCount(1);
+  await expect(page.locator('#profilePlot svg .legend-reference')).toHaveText('neuro/tractmeasures (profile) · 2026-02-02');
+  await expect(page.locator('#profilePlot svg .note').first()).toContainText('Computed FA profiles differ from');
+  const download = page.waitForEvent('download');
+  await page.click('#downloadSvg');
+  const svg = readFileSync(await (await download).path(), 'utf8');
+  expect(svg).toContain('class="legend-reference"');
+  expect(svg).toContain('neuro/tractmeasures (profile) · 2026-02-02');
+  expect(svg).toContain('class="note"');
+  // One per tract keeps the reference entry.
+  await page.locator('#plotLayout').getByRole('button', { name: 'One per tract' }).click();
+  await expect(page.locator('#profilePlot svg .legend-reference')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('switching maps leaves only the shown map in the Colour menu', async ({ page }) => {
+  const errors = await openProfileViewer(page);
+  await expect(meanPaths(page)).toHaveCount(2);
+  await expect(page.locator('#fiberColor option[value="dpv:FA"]')).toHaveCount(1);
+  await page.selectOption('#mapSelect', { label: MD });
+  await expect.poll(async () => (await options(page))?.colorBy).toBe('dpv:MD');
+  await expect(page.locator('#fiberColor option[value="dpv:MD"]')).toHaveCount(1);
+  await expect(page.locator('#fiberColor option[value="dpv:FA"]')).toHaveCount(0);
+  expect(await page.evaluate(() => Object.keys(window.__viewer.mesh.trx.dpv).filter(name => !name.startsWith('__')))).toEqual(['MD']);
+  expect(errors).toEqual([]);
+});
+
+test('a map that fails after another loaded keeps the shown map, its plot and its colouring', async ({ page }) => {
+  const errors = await openProfileViewer(page, { fail: ['md.nii.gz'] });
+  await expect(meanPaths(page)).toHaveCount(2);
+  await page.selectOption('#mapSelect', { label: MD });
+  await expect(page.locator('#tractBanner')).toContainText('Could not load MD');
+  await expect(page.locator('#mapSelect option:checked')).toHaveText(FA);
+  await expect(meanPaths(page)).toHaveCount(2);
+  await expect(page.locator('#profilePlot svg .axis-title').last()).toHaveText('FA');
+  await expect(page.locator('#downloadPng')).toBeEnabled();
+  expect((await options(page)).colorBy).toBe('dpv:FA');
+  expect(errors).toEqual([]);
+});
+
+test('the reference warning clears when a later reference load succeeds', async ({ page }) => {
+  const errors = await openProfileViewer(page, { siblings: MD_SIBLINGS, csv: { tm2: MD_CSV }, fail: ['tm1/viz-file/tractmeasures.csv'] });
+  await expect(meanPaths(page)).toHaveCount(2);
+  await expect(page.locator('#tractBanner')).toContainText('The tract-profile dataset could not be read');
+  await page.selectOption('#mapSelect', { label: MD });
+  await expect(page.locator('#profilePlot svg path.reference')).toHaveCount(1);
+  await expect(page.locator('#tractBanner')).not.toContainText('could not be read');
+  expect(errors).toEqual([]);
+});
+
+test('reference rows of other subjects in the tractmeasures CSV are ignored', async ({ page }) => {
+  const csv = TRACTMEASURES + '\n' + Array.from({ length: 100 }, (_, i) => `02,forceps_minor,${i + 1},${(5 + i * 0.05).toFixed(3)}`).join('\n');
+  const errors = await openProfileViewer(page, { csv: { tm1: csv } });
+  await expect(page.locator('#profilePlot svg path.reference')).toHaveCount(1);
+  await page.waitForTimeout(200);
+  await expect(page.locator('#profileWarning')).toBeEmpty();
+  expect(errors).toEqual([]);
+});

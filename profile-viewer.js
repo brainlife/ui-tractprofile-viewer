@@ -103,9 +103,10 @@ async function fetchOk(url) {
   return response;
 }
 
-// Reference profiles of one profile dataset: { [tract]: { [measure]: number[] } }.
-async function readProfileDataset(entry) {
-  if (entry.datatype === 'neuro/tractmeasures') return parseTractmeasures(await (await fetchOk(entry.fileUrl('tractmeasures.csv'))).text());
+// Reference profiles of one profile dataset: { [tract]: { [measure]: number[] } }. A
+// tractmeasures CSV holding several subjects is narrowed to the WMC's subject.
+async function readProfileDataset(entry, subject) {
+  if (entry.datatype === 'neuro/tractmeasures') return parseTractmeasures(await (await fetchOk(entry.fileUrl('tractmeasures.csv'))).text(), { subject });
   const { files = [] } = await (await fetchOk(entry.listUrl)).json();
   const table = {};
   for (const { name } of files) {
@@ -150,7 +151,17 @@ export async function startProfileViewer(nv, meshLoader, config) {
   const bundleOfGroup = new Map(bundles.map((bundle, i) => [groupFileName(bundle.name), i]));
   const ranges = vertexRanges(bundles);
   const vertexCount = mesh.trx.vertices.length / 3;
-  if (ranges.at(-1)?.[1] !== vertexCount) console.error(`WMC bundles hold ${ranges.at(-1)?.[1]} points, the TRX ${vertexCount}`);
+  // Samples are sliced per bundle by vertex range: if the bundles and the TRX disagree,
+  // every profile would be wrong, so there are none (fail closed).
+  if ((ranges.at(-1)?.[1] ?? 0) !== vertexCount) {
+    console.error(`WMC bundles hold ${ranges.at(-1)?.[1]} points, the TRX ${vertexCount}`);
+    setStatus('profiles', 'Profiles unavailable: tract data mismatch');
+    ui.select.replaceChildren(Object.assign(new Option('Profiles unavailable', ''), { disabled: true }));
+    ui.select.disabled = true;
+    ui.panel.hidden = true;
+    nv.resize();
+    return viewer;
+  }
 
   let siblings = { subject: undefined, maps: [], profiles: [] }, lookupFailed = false;
   try {
@@ -197,20 +208,27 @@ export async function startProfileViewer(nv, meshLoader, config) {
   }
 
   function profileTable(entry) {
-    if (!profileTables.has(entry.datasetId)) profileTables.set(entry.datasetId, readProfileDataset(entry));
-    return profileTables.get(entry.datasetId);
+    const id = entry.datasetId;
+    if (!profileTables.has(id)) {
+      profileTables.set(id, readProfileDataset(entry, siblings.subject));
+      profileTables.get(id).catch(() => profileTables.delete(id));   // a failed read can be retried
+    }
+    return profileTables.get(id);
   }
 
-  // Reference lines from the newest available profile dataset with a column for this key.
+  // Reference lines from the newest available profile dataset with a column for this key:
+  // { lines, entry }, or { lines: null, failed } when none was found (failed: a dataset
+  // could not be read). A lookup that failed is not cached, so a later one retries.
   function referencesFor(key) {
     if (!references.has(key)) {
-      references.set(key, (async () => {
+      const lookup = (async () => {
+        let failed = false;
         for (const entry of profiles) {
           if (!entry.available) continue;
           let table;
           try { table = await profileTable(entry); } catch (error) {
             console.error('Unable to read the tract-profile dataset:', error);
-            setStatus('reference', 'The tract-profile dataset could not be read');
+            failed = true;
             continue;
           }
           const lines = {};
@@ -218,10 +236,12 @@ export async function startProfileViewer(nv, meshLoader, config) {
             const values = measureFor(measures, key);
             if (values?.some(Number.isFinite)) lines[tract] = values;
           }
-          if (Object.keys(lines).length) return { lines, entry };
+          if (Object.keys(lines).length) return { lines, entry, failed };
         }
-        return null;
-      })());
+        return { lines: null, failed };
+      })();
+      references.set(key, lookup);
+      lookup.then(result => { if (result.failed && !result.lines && references.get(key) === lookup) references.delete(key); });
     }
     return references.get(key);
   }
@@ -249,7 +269,8 @@ export async function startProfileViewer(nv, meshLoader, config) {
       setDownloads(false);
       return;
     }
-    const { map, sample, refs } = active;
+    const { map, sample } = active;
+    const refs = active.refs?.lines ? active.refs : null;
     const visible = new Set(controls.visibleGroups());
     const refNames = refs ? Object.keys(refs.lines) : [];
     const series = [];
@@ -269,19 +290,33 @@ export async function startProfileViewer(nv, meshLoader, config) {
     const xLabels = series.every(s => s.axisLabels.join() === ends.join()) ? ends : ['', ''];
     const width = Math.max(320, Math.floor(ui.plot.clientWidth) || 520);
     const height = plotHeight(width, layout, series.length);
-    svgMarkup = renderProfilePlot({ series, layout, yLabel: yLabelFor(map.key), xLabels, width, height });
-    ui.plot.innerHTML = svgMarkup;
     const shownRefs = refs && series.some(s => s.reference);
-    ui.note.textContent = shownRefs ? `Dashed: ${profileLabel(refs.entry)}` : '';
     const differing = series.filter(s => referenceMismatch(s.mean, s.reference)).map(s => s.name);
-    ui.warning.textContent = differing.length
+    const warning = differing.length
       ? `Computed ${MAP_LABELS[map.key] ?? map.key} profiles differ from ${profileLabel(refs.entry)} for: ${differing.join(', ')} \u2014 the map may come from a different pipeline.`
       : '';
+    // The figure explains itself: the dashed line's dataset in the legend, the mismatch as a note.
+    svgMarkup = renderProfilePlot({
+      series, layout, yLabel: yLabelFor(map.key), xLabels, width, height,
+      referenceLabel: shownRefs ? profileLabel(refs.entry) : '', note: warning,
+    });
+    ui.plot.innerHTML = svgMarkup;
+    ui.note.textContent = shownRefs ? `Dashed: ${profileLabel(refs.entry)}` : '';
+    ui.warning.textContent = warning;
     setDownloads(series.length > 0);
   }
 
-  // Everything that awaits (samples, reference lines) is done first; the colouring, the
-  // plot, the space warning and the file name then switch to the new map in one step.
+  // Everything that awaits (samples, reference lines, the tract rebuild) is done first; the
+  // plot, the space warning and the file name then switch to the new map in one step, and
+  // downloads come back only once the brain shows the new colouring.
+  let shownScalar = null;   // the scalar this viewer last added to the mesh
+  // Colour the brain by a map, replacing the scalar added before; resolves after the rebuild.
+  function showScalar(map, sample) {
+    const name = scalarName(map);
+    const replace = shownScalar && shownScalar !== name ? [shownScalar] : [];
+    shownScalar = name;
+    return controls.addScalar(mesh, name, sample.values, { calMin: sample.range[0], calMax: sample.range[1], colormap: 'inferno', replace });
+  }
   async function selectMap(id) {
     const map = maps.find(m => idOf(m) === id);
     if (!map?.available) return;
@@ -290,25 +325,36 @@ export async function startProfileViewer(nv, meshLoader, config) {
     loading = true;
     setDownloads(false);
     setStatus('map', `Loading ${label}\u2026`);
+    let sample, refs;
     try {
-      const sample = await samplesFor(map);
-      const refs = await referencesFor(map.key);
-      if (mine !== request) return;
-      loading = false;
-      setStatus('map', '');
-      void controls.addScalar(mesh, scalarName(map), sample.values, { calMin: sample.range[0], calMax: sample.range[1], colormap: 'inferno' });
-      setStatus('space', sample.outside.length ? `${label} may not be in the same space as the tracts: ${sample.outside.join(', ')}` : '');
-      active = { map, sample, refs };
-      replot();
+      sample = await samplesFor(map);
+      refs = await referencesFor(map.key);
     } catch (error) {
       if (mine !== request) return;
-      loading = false;
       console.error(`Unable to load ${label}:`, error);
       setStatus('map', `Could not load ${label}: ${error.message}`);
-      setStatus('space', '');
-      active = null;
+      if (active) {
+        // Keep the map on show: its colouring, its plot, and the menu pointing at it. (A
+        // superseded request may have recoloured the brain already: colour it back.)
+        ui.select.value = idOf(active.map);
+        if (shownScalar !== scalarName(active.map)) await showScalar(active.map, active.sample);
+        if (mine !== request) return;
+      } else {
+        setStatus('space', '');
+      }
+      loading = false;
       replot();
+      return;
     }
+    if (mine !== request) return;
+    setStatus('map', '');
+    setStatus('reference', refs.failed && !refs.lines ? 'The tract-profile dataset could not be read' : '');
+    await showScalar(map, sample);
+    if (mine !== request) return;
+    loading = false;
+    setStatus('space', sample.outside.length ? `${label} may not be in the same space as the tracts: ${sample.outside.join(', ')}` : '');
+    active = { map, sample, refs };
+    replot();
   }
 
   ui.select.addEventListener('change', () => selectMap(ui.select.value));
@@ -330,6 +376,10 @@ export async function startProfileViewer(nv, meshLoader, config) {
     if (!svgMarkup || !active) return;
     setDownloads(false);
     try {
+      // A tract rebuild in progress (a group tick) ends with a re-plot: wait for both, so
+      // the figure pairs the brain and the plot of the same state.
+      await controls.idle();
+      if (!svgMarkup || !active) return;
       await exportFigure({ nv, svgMarkup, format, scale: 3, filename: figureFilename(siblings.subject, active.map.key, format) });
       setStatus('export', '');
     } catch (error) {

@@ -498,9 +498,12 @@ function createTractControls(nv) {
   }
 
   // Colour a mesh by a per-point scalar computed outside the file (a TRX mesh from NiiVue).
-  function addScalar(mesh, name, values, { calMin, calMax, colormap = "inferno" }) {
-    mesh.trx.dpv[name] = values;
+  // `replace` names scalars added earlier that this one supersedes; they leave the mesh and
+  // the Colour menu, so the brain cannot stay coloured by a map the plot no longer shows.
+  function addScalar(mesh, name, values, { calMin, calMax, colormap = "inferno", replace = [] }) {
     mesh.trx.dpvMeta ??= {};
+    for (const old of replace) { delete mesh.trx.dpv[old]; delete mesh.trx.dpvMeta[old]; }
+    mesh.trx.dpv[name] = values;
     mesh.trx.dpvMeta[name] = { globalMin: calMin, globalMax: calMax };
     refreshChoices();
     byId("fiberColor").value = `dpv:${name}`;
@@ -588,5 +591,8 @@ function createTractControls(nv) {
   byId("fiberOpacity").addEventListener("input", applyOpacity);
   byId("fiberOpacity").addEventListener("change", applyOpacity);
 
-  return { register, unregister, apply, loadOptions, addScalar, visibleGroups, setVisibleGroups, onChange: callback => { listeners.push(callback); } };
+  // Resolves once no tract rebuild is running or queued.
+  const idle = () => worker ?? Promise.resolve();
+
+  return { register, unregister, apply, idle, loadOptions, addScalar, visibleGroups, setVisibleGroups, onChange: callback => { listeners.push(callback); } };
 }
