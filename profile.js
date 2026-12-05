@@ -73,9 +73,16 @@ export function computeProfile(streamlines, values, { nodes = 100 } = {}) {
     for (let j = 1; j < s.length; j++) len += dist(s[j - 1], s[j]);
     if (len > refLen) { refLen = len; ref = i; }
   });
-  const refFirst = res[ref].points[0], refLast = res[ref].points[nodes - 1];
+  // Whole-path comparison (dipy orient_by_streamline): flip when the streamline is
+  // closer, node by node, to the reversed reference than to the reference as is.
+  const refPts = res[ref].points;
   for (const r of res) {
-    if (dist(r.points[0], refLast) < dist(r.points[0], refFirst)) {
+    let same = 0, flipped = 0;
+    for (let k = 0; k < nodes; k++) {
+      same += dist(r.points[k], refPts[k]);
+      flipped += dist(r.points[k], refPts[nodes - 1 - k]);
+    }
+    if (flipped < same) {
       r.points.reverse();
       r.values.reverse();
     }
@@ -94,11 +101,12 @@ export function computeProfile(streamlines, values, { nodes = 100 } = {}) {
     if (count === 1) {
       w = [1];
     } else {
-      // Sample covariance of node positions across all streamlines, regularised.
+      // pyAFQ/dipy gaussian_weights: w = exp(-d²/2) of the Mahalanobis distance d, using the
+      // population covariance (ddof=0) of node positions across all streamlines + 1e-6·I.
       const cov = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
       for (const r of res) {
         const d = [0, 1, 2].map(a => r.points[k][a] - c[a]);
-        for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) cov[a][b] += (d[a] * d[b]) / (count - 1);
+        for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) cov[a][b] += (d[a] * d[b]) / count;
       }
       for (let a = 0; a < 3; a++) cov[a][a] += REGULARISATION;
       const inv = inverse3(cov);

@@ -83,15 +83,29 @@ test('a reversed streamline is flipped before averaging', () => {
   }
 });
 
+test('a short same-direction streamline in the anterior half is not flipped', () => {
+  // Reference y -50 -> 50; short streamline y 10 -> 40, same direction. Its node 1 is
+  // nearer the reference's last node, but its whole path matches the reference as is.
+  // Two streamlines get equal weights (symmetric about the core), so the mean is the average.
+  const long = line([0, -50, 0], [0, 50, 0], 40);
+  const short = line([1, 10, 0], [1, 40, 0], 10);
+  const p = computeProfile([long, short], [valuesOf(long, q => q[1]), valuesOf(short, q => q[1])]);
+  close(p.mean[0], (-50 + 10) / 2, 'mean node 1');
+  close(p.mean[99], (50 + 40) / 2, 'mean node 100');
+  for (let k = 0; k < 100; k++) {
+    close(p.mean[k], ((-50 + (100 * k) / 99) + (10 + (30 * k) / 99)) / 2, `mean node ${k}`);
+  }
+});
+
 test('Gaussian weights match a hand computation', () => {
-  // Three parallel streamlines at x = -1, 0, 1. Per node the x variance is 1 (n-1
-  // denominator), y and z have no spread. d² = x²/(1+1e-6); w ∝ exp(-d²/2).
+  // Three parallel streamlines at x = -1, 0, 1. Per node the population x variance is
+  // 2/3, y and z have no spread. d² = x²/(2/3+1e-6); w ∝ exp(-d²/2).
   const xs = [-1, 0, 1];
   const vs = [2, 5, 2];
   const streamlines = xs.map(x => line([x, -10, 0], [x, 10, 0], 11));
   const values = streamlines.map((s, i) => new Array(s.length).fill(vs[i]));
   const p = computeProfile(streamlines, values);
-  const e = Math.exp(-0.5 / (1 + 1e-6));
+  const e = Math.exp(-1 / (2 / 3 + 1e-6) / 2);
   const W = 2 * e + 1;
   const mean = (2 * e * 2 + 5) / W;
   const sd = Math.sqrt((2 * e * (2 - mean) ** 2 + (5 - mean) ** 2) / W);
