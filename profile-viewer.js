@@ -51,6 +51,15 @@ export function measureFor(measures, key) {
 
 const byId = id => document.getElementById(id);
 
+// Landscape plots: 3:2 for Combined, and 3:2 panels for One per tract with the grid growing
+// downward (plot.js lays panels out in ceil(sqrt(n)) columns, with a 24 px left margin and
+// a 22 px axis title row).
+export function plotHeight(width, layout, count) {
+  if (layout !== 'multiples' || count < 2) return Math.round(width * 2 / 3);
+  const cols = Math.ceil(Math.sqrt(count)), rows = Math.ceil(count / cols);
+  return Math.round(rows * ((width - 24) / cols) * 2 / 3 + 22);
+}
+
 async function fetchOk(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -79,6 +88,10 @@ export async function startProfileViewer(nv, meshLoader, config) {
   const viewer = await startWmcViewer(nv, meshLoader, config);
   if (!viewer?.mesh?.trx) return viewer;
   const { mesh, controls, bundles, groupColors } = viewer;
+  // The brain beside a plot reads best as one 3D view (index.js starts tracts on slices + 3D).
+  const view = byId('sliceType');
+  view.value = '3d';
+  view.dispatchEvent(new Event('change'));
   let jwt = null;
   try { jwt = localStorage.getItem('jwt'); } catch { /* storage blocked: public data only */ }
   const api = config.api ?? '/api/warehouse';
@@ -88,7 +101,9 @@ export async function startProfileViewer(nv, meshLoader, config) {
     png: byId('downloadPng'), svg: byId('downloadSvg'), panel: byId('profilePanel'), plot: byId('profilePlot'), note: byId('profileNote'),
   };
   ui.controls.hidden = false;
-  const setDownloads = enabled => { ui.png.disabled = ui.svg.disabled = !enabled; };
+  // Downloads stay off while a map loads, so a figure never pairs one map's brain with another's plot.
+  let loading = false;
+  const setDownloads = enabled => { ui.png.disabled = ui.svg.disabled = !enabled || loading; };
   setDownloads(false);
 
   // Group names and colours exactly as the group list shows them.
@@ -212,7 +227,7 @@ export async function startProfileViewer(nv, meshLoader, config) {
     const ends = series[0]?.axisLabels ?? ['', ''];
     const xLabels = series.every(s => s.axisLabels.join() === ends.join()) ? ends : ['', ''];
     const width = Math.max(320, Math.floor(ui.plot.clientWidth) || 520);
-    const height = Math.max(240, Math.floor(ui.plot.clientHeight) || 360);
+    const height = plotHeight(width, layout, series.length);
     svgMarkup = renderProfilePlot({ series, layout, yLabel: yLabelFor(map.key), xLabels, width, height });
     ui.plot.innerHTML = svgMarkup;
     const shownRefs = refs && series.some(s => s.reference);
@@ -222,24 +237,29 @@ export async function startProfileViewer(nv, meshLoader, config) {
     setDownloads(series.length > 0);
   }
 
+  // Everything that awaits (samples, reference lines) is done first; the colouring, the
+  // plot, the space warning and the file name then switch to the new map in one step.
   async function selectMap(id) {
     const map = maps.find(m => idOf(m) === id);
     if (!map?.available) return;
     const mine = ++request;
     const label = mapOptionLabel(map);
-    setStatus('map', `Loading ${label}…`);
+    loading = true;
+    setDownloads(false);
+    setStatus('map', `Loading ${label}\u2026`);
     try {
       const sample = await samplesFor(map);
+      const refs = await referencesFor(map.key);
       if (mine !== request) return;
+      loading = false;
       setStatus('map', '');
       void controls.addScalar(mesh, label, sample.values, { calMin: sample.range[0], calMax: sample.range[1], colormap: 'inferno' });
       setStatus('space', sample.outside.length ? `${label} may not be in the same space as the tracts: ${sample.outside.join(', ')}` : '');
-      const refs = await referencesFor(map.key);
-      if (mine !== request) return;
       active = { map, sample, refs };
       replot();
     } catch (error) {
       if (mine !== request) return;
+      loading = false;
       console.error(`Unable to load ${label}:`, error);
       setStatus('map', `Could not load ${label}: ${error.message}`);
       setStatus('space', '');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { figureFilename, mapOptionLabel, matchTract, measureFor, streamlineValues, vertexRanges, yLabelFor } from './profile-viewer.js';
+import { figureFilename, mapOptionLabel, matchTract, measureFor, plotHeight, streamlineValues, vertexRanges, yLabelFor } from './profile-viewer.js';
 import { composeSvg } from './export.js';
 
 test('map menu labels add the datatype tags only when there are some', () => {
@@ -61,4 +61,11 @@ test('the SVG figure embeds the brain as a PNG image beside the nested plot', ()
   const tall = composeSvg({ brainDataUrl: 'data:image/png;base64,AAAA', brainWidth: 500, brainHeight: 200, svgMarkup: plot });
   assert.match(tall, /width="900" height="300"/);
   assert.match(tall, /<image [^>]*y="50"/);
+});
+
+test('plots are landscape: 3:2 combined, 3:2 panels growing downward for one per tract', () => {
+  assert.equal(plotHeight(600, 'combined', 5), 400);
+  assert.equal(plotHeight(600, 'multiples', 1), 400);
+  assert.equal(plotHeight(624, 'multiples', 2), 1 * 300 * 2 / 3 + 22);   // 2 columns
+  assert.equal(plotHeight(624, 'multiples', 5), Math.round(2 * 200 * 2 / 3 + 22));   // 3 columns, 2 rows
 });

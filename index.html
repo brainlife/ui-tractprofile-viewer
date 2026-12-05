@@ -220,12 +220,15 @@
       background: #fff;
     }
     #profilePanel[hidden] { display: none; }
+    /* The plot keeps its landscape ratio (height from the width) and the panel scrolls. */
     #profilePlot {
       flex: 1;
       min-height: 0;
-      overflow: hidden;
+      overflow-x: hidden;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
     }
-    #profilePlot svg { display: block; width: 100%; height: 100%; }
+    #profilePlot svg { display: block; width: 100%; height: auto; }
     #profileNote {
       color: var(--text-muted);
       font-size: 11px;

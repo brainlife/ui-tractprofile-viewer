@@ -143,11 +143,18 @@ window.config = {
 - The left panel gains, above the groups: **Map** (one entry per map dataset,
   "FA (tags)"; datasets not on s3fs storage are listed but disabled as "not
   available here (storage)"), **Plot** (Combined or One per tract) and
-  **Download figure** (PNG, SVG). The newest available map loads at start.
+  **Download figure** (PNG, SVG). The newest available map loads at start, and
+  the brain view opens on 3D only.
 - Choosing a map samples it (trilinear, world RAS mm) at every tract point once.
   The same samples colour the tracts ("FA (per point)", inferno, 2nd–98th
   percentile) and feed the profiles, so the two always agree. Samples and
   profiles are cached per map dataset, so switching back does not refetch.
+- While a map loads, the brain, plot and downloads stay on the previous map; they
+  switch together once the new map and its reference lines are ready (downloads
+  are disabled in between).
+- The plot is landscape (3:2, sized from the panel width; One per tract uses 3:2
+  panels in a grid that grows downward, and the panel scrolls). Exports use the
+  same size.
 - The plot, right of the brain (under it on screens narrower than 900 px), shows
   the visible groups in their colours: AFQ-style profiles (100 nodes, Gaussian
   weights on the Mahalanobis distance from the core, mean with ±1 and ±2 SD

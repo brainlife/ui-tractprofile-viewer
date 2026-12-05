@@ -721,7 +721,7 @@ const SIBLINGS = [
 const TRACTMEASURES = 'subjectID,structureID,nodeID,fa\n' +
   Array.from({ length: 100 }, (_, i) => `01,forceps_minor,${i + 1},${(0.4 + i * 0.022).toFixed(3)}`).join('\n');
 
-async function openProfileViewer(page, { siblings = SIBLINGS, offset = 0, requests = [], fail = [] } = {}) {
+async function openProfileViewer(page, { siblings = SIBLINGS, offset = 0, requests = [], fail = [], csv = {}, hold = {} } = {}) {
   await page.route('**/wmcdata/**', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(PROFILE_BUNDLES[new URL(route.request().url()).pathname.split('/').pop()]) }));
   await page.route('**/api/warehouse/**', route => {
     const url = new URL(route.request().url());
@@ -735,7 +735,10 @@ async function openProfileViewer(page, { siblings = SIBLINGS, offset = 0, reques
     }
     if (path === 'datatype') return json({ datatypes: [{ _id: 'dt-tensor', name: 'neuro/tensor' }, { _id: 'dt-tm', name: 'neuro/tractmeasures' }] });
     if (path.endsWith('.nii.gz')) return route.fulfill({ contentType: 'application/octet-stream', body: mapNifti(offset) });
-    if (path.endsWith('tractmeasures.csv')) return route.fulfill({ contentType: 'text/csv', body: TRACTMEASURES });
+    if (path.endsWith('tractmeasures.csv')) {
+      const id = path.split('/')[1];
+      return Promise.resolve(hold[id]).then(() => route.fulfill({ contentType: 'text/csv', body: csv[id] ?? TRACTMEASURES }));
+    }
     return route.fulfill({ status: 404, body: '' });
   });
   await page.addInitScript(() => { window.__exposeViewer = true; });
@@ -868,5 +871,96 @@ test('when the maps cannot be looked up the tracts still show, with a notice', a
   await expect(page.locator('#tractBanner')).toContainText('Maps are unavailable');
   await expect(page.locator('#mapSelect option')).toHaveText(['Maps unavailable']);
   await expect(page.locator('#profilePanel')).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+// A second, older profile dataset holds the only MD column, so MD's reference lines load
+// from a CSV the test can hold back while FA's are already cached.
+const MD_SIBLINGS = [...SIBLINGS, { _id: 'tm2', datatype: 'dt-tm', datatype_tags: ['profile'], storage: 's3fs', meta, create_date: '2026-01-01' }];
+const MD_CSV = 'subjectID,structureID,nodeID,md\n' + Array.from({ length: 100 }, (_, i) => `01,CST R,${i + 1},${(1 + i * 0.01).toFixed(3)}`).join('\n');
+function heldRoute() {
+  let release;
+  return { promise: new Promise(resolve => { release = resolve; }), release: () => release() };
+}
+
+test('switching maps changes the colouring, plot and downloads together', async ({ page }) => {
+  const held = heldRoute();
+  const errors = await openProfileViewer(page, { siblings: MD_SIBLINGS, csv: { tm2: MD_CSV }, hold: { tm2: held.promise } });
+  await expect(meanPaths(page)).toHaveCount(2);
+  await expect.poll(async () => (await options(page))?.colorBy).toBe('dpv:FA');
+  await page.selectOption('#mapSelect', { label: 'MD' });
+  await expect(page.locator('#tractBanner')).toContainText('Loading MD');
+  // While MD's reference lines are pending: still FA everywhere, and no downloads.
+  await expect(page.locator('#downloadPng')).toBeDisabled();
+  await expect(page.locator('#downloadSvg')).toBeDisabled();
+  await page.waitForTimeout(300);
+  expect((await options(page)).colorBy).toBe('dpv:FA');
+  await expect(page.locator('#profilePlot svg .axis-title').last()).toHaveText('FA');
+  // A group change meanwhile must not re-enable them.
+  await page.locator('#tractPanel .tract-row').filter({ hasText: 'CST R' }).locator('input').uncheck();
+  await page.locator('#tractPanel .tract-row').filter({ hasText: 'CST R' }).locator('input').check();
+  await expect(meanPaths(page)).toHaveCount(2);
+  await expect(page.locator('#downloadPng')).toBeDisabled();
+  held.release();
+  await expect(page.locator('#profilePlot svg .axis-title').last()).toHaveText('MD (mm²/s)');
+  await expect.poll(async () => (await options(page))?.colorBy).toBe('dpv:MD');
+  await expect(page.locator('#profilePlot svg path.reference')).toHaveCount(1);
+  await expect(page.locator('#downloadPng')).toBeEnabled();
+  const download = page.waitForEvent('download');
+  await page.click('#downloadPng');
+  expect((await download).suggestedFilename()).toBe('01_MD_tractprofiles.png');
+  expect(errors).toEqual([]);
+});
+
+test('going back to a map while another is loading ends on the map chosen last', async ({ page }) => {
+  const held = heldRoute();
+  const errors = await openProfileViewer(page, { siblings: MD_SIBLINGS, csv: { tm2: MD_CSV }, hold: { tm2: held.promise } });
+  await expect(meanPaths(page)).toHaveCount(2);
+  await page.selectOption('#mapSelect', { label: 'MD' });
+  await expect(page.locator('#tractBanner')).toContainText('Loading MD');
+  await page.selectOption('#mapSelect', { label: 'FA' });
+  await expect(page.locator('#downloadPng')).toBeEnabled();
+  held.release();
+  await page.waitForTimeout(500);
+  expect((await options(page)).colorBy).toBe('dpv:FA');
+  await expect(page.locator('#profilePlot svg .axis-title').last()).toHaveText('FA');
+  await expect(page.locator('#tractBanner')).not.toContainText('Loading');
+  const download = page.waitForEvent('download');
+  await page.click('#downloadPng');
+  expect((await download).suggestedFilename()).toBe('01_FA_tractprofiles.png');
+  expect(errors).toEqual([]);
+});
+
+test('the profile viewer opens on 3D only', async ({ page }) => {
+  const errors = await openProfileViewer(page);
+  await expect(meanPaths(page)).toHaveCount(2);
+  await expect(page.locator('#sliceType')).toHaveValue('3d');
+  expect(await page.evaluate(() => window.testViewer.sliceType)).toBe(4);   // SLICE_TYPE.RENDER
+  expect(errors).toEqual([]);
+});
+
+test('the plot is a landscape 3:2 rectangle that keeps its ratio, in the page and the SVG export', async ({ page }) => {
+  const errors = await openProfileViewer(page);
+  await expect(meanPaths(page)).toHaveCount(2);
+  // Read in one step: a resize re-plot swaps the <svg>, which a locator can catch detached.
+  const plotBox = () => page.evaluate(() => { const r = document.querySelector('#profilePlot svg').getBoundingClientRect(); return { width: r.width, height: r.height }; });
+  const ratio = async () => { const box = await plotBox(); return box.height / box.width; };
+  expect(Math.abs(await ratio() - 2 / 3)).toBeLessThan(0.01);
+  const panel = await page.locator('#profilePanel').boundingBox();
+  expect((await plotBox()).height).toBeLessThan(panel.height - 40);
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await expect.poll(async () => Math.abs(await ratio() - 2 / 3) < 0.01 && (await plotBox()).width > 500).toBe(true);
+  // One per tract: landscape panels, the grid grows downward.
+  await page.locator('#plotLayout').getByRole('button', { name: 'One per tract' }).click();
+  await expect(page.locator('#profilePlot svg .panel')).toHaveCount(2);
+  const svgSize = await page.locator('#profilePlot svg').evaluate(svg => [Number(svg.getAttribute('width')), Number(svg.getAttribute('height'))]);
+  // Two panels side by side, each about 3:2, plus the shared axis title row.
+  expect(Math.abs((svgSize[1] - 22) / ((svgSize[0] - 24) / 2) - 2 / 3)).toBeLessThan(0.02);
+  await page.locator('#plotLayout').getByRole('button', { name: 'Combined' }).click();
+  const download = page.waitForEvent('download');
+  await page.click('#downloadSvg');
+  const svg = readFileSync(await (await download).path(), 'utf8');
+  const nested = svg.match(/<svg x="[^"]*" y="[^"]*"[^>]*width="([\d.]+)" height="([\d.]+)"/);
+  expect(Math.abs(Number(nested[2]) / Number(nested[1]) - 2 / 3)).toBeLessThan(0.01);
   expect(errors).toEqual([]);
 });
