@@ -69,8 +69,8 @@ if (isTractDatatype(config.datatype) || isWmcConfig(config)) {
   // Tracts are easiest to read with slices for context next to the 3D render.
   drop.value = "combined";
   drop.onchange();
-  if (isWmcConfig(config)) await startWmcViewer(nv1, meshLoader, config);
-  else await startTractViewer(nv1, meshLoader, config);
+  const viewer = isWmcConfig(config) ? await startWmcViewer(nv1, meshLoader, config) : await startTractViewer(nv1, meshLoader, config);
+  if (window.__exposeViewer && viewer) window.__viewer = viewer;
 } else {
   await nv1.loadVolumes([volumeOptions(config)]);
   if (config.datatype === "neuro/csd") {

@@ -479,6 +479,42 @@ test('WMC bundles from the tractview config load as groups in their manifest col
   expect(errors).toEqual([]);
 });
 
+test('addScalar colours the WMC tracts by a per-point map and group ticks notify listeners', async ({ page }) => {
+  const bundles = {
+    '1.json': { coords: [[[0, 10, 20], [0, 0, 0], [0, 0, 0]], [[0, 10, 20], [2, 2, 2], [0, 0, 0]]] },
+    '2.json': { coords: [[[0, 0, 0], [0, 0, 10], [0, 0, 20], [0, 0, 30]]] },
+  };
+  await page.route('**/wmcdata/**', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(bundles[new URL(route.request().url()).pathname.split('/').pop()]) }));
+  await page.addInitScript(() => { window.__exposeViewer = true; });
+  const errors = await openViewer(page, {
+    tracts: [
+      { name: 'forceps minor', color: [1, 0, 0], filename: '1.json', url: '/wmcdata/tracts/1.json' },
+      { name: 'CST R', color: [0, 0, 1], filename: '2.json', url: '/wmcdata/tracts/2.json' },
+    ],
+  });
+  await expect(page.locator('#tractPanel .tract-row')).toHaveCount(2);
+  await expect.poll(() => page.evaluate(() => window.__viewer?.controls.visibleGroups().length)).toBe(2);
+  expect(await page.evaluate(() => Object.keys(window.__viewer.groupColors))).toEqual(['forceps minor', 'CST R']);
+  await page.evaluate(() => {
+    const { mesh, controls } = window.__viewer;
+    const n = mesh.trx.vertices.length / 3;
+    controls.addScalar(mesh, 'FA', Float32Array.from({ length: n }, (_, i) => i / n), { calMin: 0, calMax: 1 });
+    window.__calls = [];
+    controls.onChange(() => window.__calls.push(controls.visibleGroups().length));
+  });
+  await expect.poll(async () => (await options(page))?.colorBy).toBe('dpv:FA');
+  expect((await options(page)).colormap).toBe('inferno');
+  await expect(page.locator('#fiberColor')).toHaveValue('dpv:FA');
+  await page.locator('#tractPanel .tract-row input').first().uncheck();
+  await expect.poll(() => page.evaluate(() => window.__calls)).toEqual([1]);
+  expect(await page.evaluate(() => window.__viewer.controls.visibleGroups())).toEqual(['CST R']);
+  await page.click('#tractClearAll');
+  await expect.poll(() => page.evaluate(() => window.__calls)).toEqual([1, 0]);
+  await page.click('#tractSelectAll');
+  await expect.poll(() => page.evaluate(() => window.__calls)).toEqual([1, 0, 2]);
+  expect(errors).toEqual([]);
+});
+
 test('the mouse wheel zooms the 3D view and leaves the cut alone', async ({ page }) => {
   const errors = await openViewer(page, { ...trxConfig('tracts.trx'), background: { url: '/fixture/mask.nii', name: 'mask.nii' } });
   await expect.poll(() => page.evaluate(() => window.testViewer?.meshes.length)).toBe(1);
