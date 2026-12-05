@@ -2,3 +2,5 @@ node_modules
 images
 test-results/
 playwright-report/
+.pw-8768.config.mjs
+.superpowers/

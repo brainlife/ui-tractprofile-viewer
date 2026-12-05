@@ -5,10 +5,10 @@
   </picture>
 </p>
 
-<h1 align="center">ui-niivue</h1>
+<h1 align="center">ui-tractprofile-viewer</h1>
 
 <p align="center">
-  See your brainlife.io data in the browser: volumes, masks, tractograms and fibre orientations, with NiiVue.
+  Explore one subject's tract profiles on brainlife.io: WMC tracts coloured by a microstructure map (FA, MD, NODDI…), with AFQ-style profiles and ±1/2 SD bands, exportable as PNG and SVG. Built on NiiVue, from <a href="https://github.com/brainlife/ui-wmc-niivue-visualizer">ui-wmc-niivue-visualizer</a>. Design: <code>docs/superpowers/specs/2026-12-05-tract-profile-viewer-design.md</code>.
 </p>
 
 <p align="center">
