@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseWmcBundle, wmcGroupColor, wmcTrx, withJwt } from './wmc.js';
+import { mapConcurrent, parseWmcBundle, wmcGroupColor, wmcTrx, withJwt } from './wmc.js';
 
 test('a bundle in axes layout gives one point list per streamline', () => {
   const lines = parseWmcBundle({ coords: [[[0, 1, 2, 3], [0, 0, 0, 0], [5, 5, 5, 5]], [[9, 8], [1, 1], [2, 2]]] });
@@ -45,4 +45,21 @@ test('bundles become one TRX with a group per bundle', () => {
   assert.match(text, /"NB_STREAMLINES":3/);
   assert.match(text, /"NB_VERTICES":6/);
   assert.equal(new DataView(bytes.buffer, bytes.byteLength - 22).getUint32(0, true), 0x06054b50, 'ends with a zip directory');
+});
+
+test('bundles are fetched several at a time, results kept in order', async () => {
+  let inFlight = 0, maxInFlight = 0;
+  const delays = [30, 5, 20, 1, 15, 2, 25, 3, 10, 4];
+  const done = [];
+  const results = await mapConcurrent(delays, 6, async (ms, i) => {
+    inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise(resolve => setTimeout(resolve, ms));
+    inFlight--;
+    done.push(i);
+    if (i === 3) throw new Error('bad bundle');
+    return ms * 2;
+  });
+  assert.ok(maxInFlight > 1 && maxInFlight <= 6);
+  assert.notDeepEqual(done, delays.map((_, i) => i));     // they really overlapped
+  assert.deepEqual(results.map(r => r.ok ? r.value : r.error.message), [60, 10, 40, 'bad bundle', 30, 4, 50, 6, 20, 8]);
 });

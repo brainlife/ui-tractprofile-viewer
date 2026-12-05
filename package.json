@@ -1,24 +1,24 @@
 {
-  "name": "ui-niivue",
+  "name": "ui-tractprofile-viewer",
   "version": "1.0.0",
-  "description": "niivue visualizer ",
+  "description": "brainlife.io tract-profile viewer: WMC tracts coloured by a microstructure map, with AFQ-style profiles",
   "main": "index.js",
   "scripts": {
-    "test": "node --test *.test.mjs",
+    "test": "node --test *.test.mjs scripts/*.test.mjs",
     "start": "wds --node-resolve --open --watch",
     "build": "node build.mjs",
     "test:browser": "playwright test"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/brainlife/ui-niivue.git"
+    "url": "git+https://github.com/brainlife/ui-tractprofile-viewer.git"
   },
   "author": "brainlife team",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/brainlife/ui-niivue/issues"
+    "url": "https://github.com/brainlife/ui-tractprofile-viewer/issues"
   },
-  "homepage": "https://github.com/brainlife/ui-niivue#readme",
+  "homepage": "https://github.com/brainlife/ui-tractprofile-viewer#readme",
   "dependencies": {
     "@niivue/niivue": "1.0.0-rc.238",
     "@niivue/nv-ext-tile": "1.0.0-rc.147"

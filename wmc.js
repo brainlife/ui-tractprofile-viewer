@@ -49,7 +49,8 @@ export function withJwt(url, jwt) {
   return url + (url.includes('?') ? '&' : '?') + 'at=' + encodeURIComponent(jwt);
 }
 
-const groupFileName = name => name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
+// TRX group names are file names: the group a bundle becomes.
+export const groupFileName = name => name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
 
 let crcTable;
 function crc32(bytes) {
@@ -117,4 +118,21 @@ export function wmcTrx(bundles) {
     ['offsets.uint32', bytes(Uint32Array.from(offsets))],
     ...groups.map(([name, ids]) => [`groups/${groupFileName(name)}.uint32`, bytes(Uint32Array.from(ids))]),
   ]);
+}
+
+// Run fn(item, index) over items with at most `limit` running at once. Results keep the
+// items' order: { ok: true, value } or { ok: false, error }. onSettled(done) after each one.
+export async function mapConcurrent(items, limit, fn, onSettled = () => {}) {
+  const results = new Array(items.length);
+  let next = 0, done = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      try { results[index] = { ok: true, value: await fn(items[index], index) }; }
+      catch (error) { results[index] = { ok: false, error }; }
+      onSettled(++done);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }

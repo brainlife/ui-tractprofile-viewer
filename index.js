@@ -69,8 +69,12 @@ if (isTractDatatype(config.datatype) || isWmcConfig(config)) {
   // Tracts are easiest to read with slices for context next to the 3D render.
   drop.value = "combined";
   drop.onchange();
-  if (isWmcConfig(config)) await startWmcViewer(nv1, meshLoader, config);
-  else await startTractViewer(nv1, meshLoader, config);
+  // A WMC opened from a project dataset (dataset_id) gets the map menu and profile plot;
+  // its modules load only then, so the other viewers start as before.
+  const start = !isWmcConfig(config) ? startTractViewer
+    : config.dataset_id ? (await import("./profile-viewer.js")).startProfileViewer : startWmcViewer;
+  const viewer = await start(nv1, meshLoader, config);
+  if (window.__exposeViewer && viewer) window.__viewer = viewer;
 } else {
   await nv1.loadVolumes([volumeOptions(config)]);
   if (config.datatype === "neuro/csd") {

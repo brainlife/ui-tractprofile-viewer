@@ -1,5 +1,5 @@
 import { DEFAULT_BUDGET_BYTES, formatSize, planLoad, tractFiles } from "./tract-config.js";
-import { parseWmcBundle, wmcGroupColor, wmcTrx, withJwt } from "./wmc.js";
+import { mapConcurrent, parseWmcBundle, wmcGroupColor, wmcTrx, withJwt } from "./wmc.js";
 import { BUNDLE_SHADE, bundleColormapName, bundlePalette, bundleShadeColormap, bundleShadeValues, scalarChoices, tractOptionsFor, ungroupedGroup } from "./tract-controls.js";
 
 function ensureBanner() {
@@ -14,7 +14,7 @@ function ensureBanner() {
 }
 
 // One banner, one line per message, so a budget note never erases a background failure.
-function bannerLine(key) {
+export function bannerLine(key) {
   const banner = ensureBanner();
   let line = banner.querySelector(`[data-line="${key}"]`);
   if (!line) {
@@ -33,25 +33,31 @@ export async function startWmcViewer(nv, meshLoader, config) {
   const entries = Array.isArray(config.tracts) ? config.tracts : config.tracts ? [config.tracts] : [];
   const bundles = [], failed = [], groupColors = {};
   const progress = bannerLine("wmc");
-  for (const [i, entry] of entries.entries()) {
-    progress.textContent = `Loading bundles ${i + 1} / ${entries.length}`;
-    const name = entry.name || entry.filename || `bundle ${i + 1}`;
-    try {
-      const response = await fetch(withJwt(entry.url, jwt));
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      bundles.push({ name, streamlines: parseWmcBundle(await response.json(), entry.coordinateLayout) });
-      const color = wmcGroupColor(entry.color);
-      if (color) groupColors[name] = color;
-    } catch (error) {
-      console.error(`Unable to load WMC bundle ${name}:`, error);
+  const nameOf = (entry, i) => entry.name || entry.filename || `bundle ${i + 1}`;
+  // Six at a time (a WMC can hold 60+ bundles); the bundles keep the manifest order.
+  progress.textContent = `Loading bundles 0 / ${entries.length}`;
+  const results = await mapConcurrent(entries, 6, async entry => {
+    const response = await fetch(withJwt(entry.url, jwt));
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return parseWmcBundle(await response.json(), entry.coordinateLayout);
+  }, done => { progress.textContent = `Loading bundles ${done} / ${entries.length}`; });
+  results.forEach((result, i) => {
+    const entry = entries[i], name = nameOf(entry, i);
+    if (!result.ok) {
+      console.error(`Unable to load WMC bundle ${name}:`, result.error);
       failed.push(name);
+      return;
     }
-  }
+    bundles.push({ name, streamlines: result.value });
+    const color = wmcGroupColor(entry.color);
+    if (color) groupColors[name] = color;
+  });
   progress.textContent = failed.length ? `Could not load: ${failed.join(", ")}` : "";
   if (!failed.length) progress.remove();
+  let viewer;
   if (bundles.length) {
     const file = new File([wmcTrx(bundles)], "wmc.trx");
-    await startTractViewer(nv, meshLoader, { datatype: "neuro/track/trx", files: [{ url: file, name: file.name, size: file.size }], groupColors, background: config.background });
+    viewer = await startTractViewer(nv, meshLoader, { datatype: "neuro/track/trx", files: [{ url: file, name: file.name, size: file.size }], groupColors, background: config.background });
   }
   const surfaces = Array.isArray(config.surfaces) ? config.surfaces : config.surfaces ? [config.surfaces] : [];
   for (const surface of surfaces) {
@@ -63,6 +69,7 @@ export async function startWmcViewer(nv, meshLoader, config) {
       console.error("Unable to load surface:", error);
     }
   }
+  return viewer && { bundles, groupColors, ...viewer };
 }
 
 export async function startTractViewer(nv, meshLoader, config) {
@@ -107,10 +114,7 @@ export async function startTractViewer(nv, meshLoader, config) {
       return;
     }
   }
-  if (plan !== "preview") {
-    await load(file.url);
-    return;
-  }
+  if (plan !== "preview") return { mesh: await load(file.url), controls };
   let preview = await load(file.previewUrl);
   const button = document.createElement("button");
   button.type = "button";
@@ -132,6 +136,7 @@ export async function startTractViewer(nv, meshLoader, config) {
       line.replaceChildren(`${label} \u00b7 full file could not be loaded \u00b7 `, button);
     }
   });
+  return { mesh: preview, controls };
 }
 
 // "Preview: N of M streamlines"; M only when the host gave the full count.
@@ -396,6 +401,7 @@ function createTractControls(nv) {
   let worker = null;               // the running rebuild loop, if any
   let touched = false;             // the user has chosen a colour mode
   let groups = null;               // { names, checks } for the single TRX file's group list
+  const listeners = [];            // onChange callbacks, run after a group tick change is applied
 
   const numberOrUndefined = id => { const v = byId(id).value; return v === "" ? undefined : Number(v); };
   function state() {
@@ -478,6 +484,36 @@ function createTractControls(nv) {
     select.value = [...select.options].some(o => o.value === wanted) ? wanted : "global";
   }
 
+  async function groupsChanged() {
+    touched = true;
+    await apply();
+    for (const callback of listeners) callback();
+  }
+  const visibleGroups = () => state().visibleGroups;
+  // Tick exactly these groups (as if clicked), e.g. a few to start with on a big WMC.
+  function setVisibleGroups(names) {
+    if (!groups) return;
+    groups.checks.forEach((cb, i) => { cb.checked = names.includes(groups.names[i]); });
+    return groupsChanged();
+  }
+
+  // Colour a mesh by a per-point scalar computed outside the file (a TRX mesh from NiiVue).
+  // `replace` names scalars added earlier that this one supersedes; they leave the mesh and
+  // the Colour menu, so the brain cannot stay coloured by a map the plot no longer shows.
+  function addScalar(mesh, name, values, { calMin, calMax, colormap = "inferno", replace = [] }) {
+    mesh.trx.dpvMeta ??= {};
+    for (const old of replace) { delete mesh.trx.dpv[old]; delete mesh.trx.dpvMeta[old]; }
+    mesh.trx.dpv[name] = values;
+    mesh.trx.dpvMeta[name] = { globalMin: calMin, globalMax: calMax };
+    refreshChoices();
+    byId("fiberColor").value = `dpv:${name}`;
+    byId("fiberColormap").value = colormap;
+    byId("fiberCalMin").value = round(calMin);
+    byId("fiberCalMax").value = round(calMax);
+    touched = true;
+    return apply();
+  }
+
   function buildGroupList(mesh) {
     const names = groupNamesOf(mesh);
     if (!names.length || groups) return;
@@ -494,7 +530,7 @@ function createTractControls(nv) {
       row.className = "tract-row";
       const cb = document.createElement("input");
       cb.type = "checkbox"; cb.checked = true;
-      cb.onchange = () => { touched = true; apply(); };
+      cb.onchange = groupsChanged;
       const swatch = document.createElement("span");
       swatch.className = "tract-swatch";
       swatch.style.background = `rgb(${palette[name].slice(0, 3).join(",")})`;
@@ -508,7 +544,7 @@ function createTractControls(nv) {
     });
     groups = { names, checks };
     if (ui.summary) ui.summary.textContent = `${names.length} groups`;
-    const setAll = value => () => { checks.forEach(cb => { cb.checked = value; }); touched = true; apply(); };
+    const setAll = value => () => { checks.forEach(cb => { cb.checked = value; }); groupsChanged(); };
     ui.selectAll.onclick = setAll(true);
     ui.clearAll.onclick = setAll(false);
   }
@@ -555,5 +591,8 @@ function createTractControls(nv) {
   byId("fiberOpacity").addEventListener("input", applyOpacity);
   byId("fiberOpacity").addEventListener("change", applyOpacity);
 
-  return { register, unregister, apply, loadOptions };
+  // Resolves once no tract rebuild is running or queued.
+  const idle = () => worker ?? Promise.resolve();
+
+  return { register, unregister, apply, idle, loadOptions, addScalar, visibleGroups, setVisibleGroups, onChange: callback => { listeners.push(callback); } };
 }
