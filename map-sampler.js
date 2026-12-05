@@ -49,8 +49,11 @@ export async function readNifti(arrayBuffer) {
   if (!reader) throw new Error(`Unsupported NIfTI datatype ${datatype}.`);
   const [method, size] = reader;
   const voxOffset = Math.round(view.getFloat32(108, little));
-  const slope = view.getFloat32(112, little) || 1;
-  const inter = view.getFloat32(116, little) || 0;
+  // NIfTI: scl_slope 0 (or not finite) means no scaling at all, intercept included.
+  const rawSlope = view.getFloat32(112, little), rawInter = view.getFloat32(116, little);
+  const scaled = rawSlope !== 0 && Number.isFinite(rawSlope);
+  const slope = scaled ? rawSlope : 1;
+  const inter = scaled && Number.isFinite(rawInter) ? rawInter : 0;
   const count = dims[0] * dims[1] * dims[2];
   if (voxOffset + count * size > buffer.byteLength) throw new Error('NIfTI data is truncated.');
   const data = new Float32Array(count);
@@ -114,10 +117,14 @@ export function sampleMap(nifti, positions) {
   return out;
 }
 
-// [low, high] percentiles (linear interpolation) of the finite values; NaN ignored.
+// [low, high] percentiles (linear interpolation) of the finite values; NaN and ±Infinity
+// ignored. The finite values go into a Float32Array for the native numeric sort.
 export function percentileRange(values, lo = 2, hi = 98) {
-  const sorted = Array.from(values).filter(v => !Number.isNaN(v)).sort((a, b) => a - b);
-  if (!sorted.length) return [NaN, NaN];
+  const finite = new Float32Array(values.length);
+  let n = 0;
+  for (let i = 0; i < values.length; i++) { const v = values[i]; if (Number.isFinite(v)) finite[n++] = v; }
+  if (!n) return [NaN, NaN];
+  const sorted = finite.subarray(0, n).sort();
   const at = pct => {
     const pos = Math.min(Math.max(pct, 0), 100) / 100 * (sorted.length - 1);
     const i = Math.floor(pos);

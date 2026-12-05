@@ -41,3 +41,15 @@ test('unmatched names', () => {
   const out = parseTractmeasures('structureID,nodeID,fa\nA,1,0.1\n');
   assert.equal(out.Missing, undefined);
 });
+
+test('keeps only the WMC subject\'s rows when a subjectID column exists', () => {
+  const csv = 'subjectID,structureID,nodeID,fa\n01,CST_L,1,0.3\n02,CST_L,1,0.9\n01,CST_L,2,0.4\n02,CST_R,1,0.8\n';
+  const own = parseTractmeasures(csv, { subject: '01' });
+  assert.deepEqual(Object.keys(own), ['CST_L']);
+  assert.deepEqual(own.CST_L.fa, [0.3, 0.4]);
+  // "sub-01" and "01" are the same subject.
+  assert.deepEqual(parseTractmeasures(csv.replace(/\n01,/g, '\nsub-01,'), { subject: '01' }).CST_L.fa, [0.3, 0.4]);
+  // Subject unknown, or no subjectID column: every row, as before.
+  assert.deepEqual(parseTractmeasures(csv).CST_L.fa, [0.3, 0.9, 0.4]);
+  assert.deepEqual(parseTractmeasures('structureID,nodeID,fa\nCST_L,1,0.3\n', { subject: '01' }).CST_L.fa, [0.3]);
+});

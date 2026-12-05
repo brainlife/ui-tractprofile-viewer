@@ -99,3 +99,21 @@ test('outsideFraction counts NaN and 0', () => {
   assert.equal(outsideFraction(new Float32Array([NaN, 0, 1, 2])), 0.5);
   assert.equal(outsideFraction([]), 0);
 });
+
+test('a zero scl_slope ignores both slope and intercept (NIfTI rule)', async () => {
+  const nii = await readNifti(await niftiBuffer({ slope: 0, inter: 5, value: (i) => i }));
+  assert.deepEqual(Array.from(nii.data.slice(0, 4)), [0, 1, 2, 3]);
+  const scaled = await readNifti(await niftiBuffer({ slope: 2, inter: 5, value: (i) => i }));
+  assert.deepEqual(Array.from(scaled.data.slice(0, 4)), [5, 7, 9, 11]);
+});
+
+test('percentileRange handles two million values in well under a second', () => {
+  const n = 2e6, values = new Float32Array(n);
+  for (let i = 0; i < n; i++) values[i] = i % 7 === 0 ? NaN : (i * 7919) % n;
+  const start = performance.now();
+  const [lo, hi] = percentileRange(values, 2, 98);
+  const ms = performance.now() - start;
+  assert.ok(ms < 1000, `${ms.toFixed(0)} ms`);
+  assert.ok(Math.abs(lo - 0.02 * n) / n < 0.01 && Math.abs(hi - 0.98 * n) / n < 0.01, `${lo}, ${hi}`);
+  assert.deepEqual(percentileRange([3, Infinity, 1, -Infinity, 2], 0, 100), [1, 3]);
+});

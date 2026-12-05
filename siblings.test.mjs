@@ -119,8 +119,11 @@ test('without a token sends no Authorization header and no at= (a proxy adds bot
   const f = fake({ subject: '01', session: '1' });
   const r = await run(f, { jwt: null });
   assert.ok(f.calls.every(c => !c.opts.headers?.Authorization));
+  assert.equal(r.profiles.length, 1);
   const p = r.profiles[0];
-  if (p) { assert.ok(!p.listUrl.includes('at=')); assert.ok(!p.fileUrl('x').includes('at=')); }
+  assert.equal(typeof p.listUrl, 'string');
+  assert.ok(!p.listUrl.includes('at='));
+  assert.ok(!p.fileUrl('x').includes('at='));
   assert.ok(f.calls.every(c => !c.url.includes('at=')));
 });
 

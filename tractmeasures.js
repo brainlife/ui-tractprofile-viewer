@@ -41,18 +41,24 @@ function measureColumns(header) {
   return cols;
 }
 
-// -> { [structureID]: { [measure]: number[] } }, rows sorted by nodeID
-export function parseTractmeasures(csvText) {
+const subjectKey = (s) => String(s).trim().replace(/^sub-/i, '');
+
+// -> { [structureID]: { [measure]: number[] } }, rows sorted by nodeID. With a known
+// `subject` and a subjectID column, only that subject's rows ("sub-01" matches "01").
+export function parseTractmeasures(csvText, { subject } = {}) {
   const { header, rows } = parseCsv(csvText);
   const lower = header.map((h) => h.toLowerCase());
   const sIdx = lower.indexOf('structureid');
   const nIdx = lower.indexOf('nodeid');
+  const subjIdx = lower.indexOf('subjectid');
   if (sIdx < 0 || nIdx < 0) return {};
+  const only = subjIdx >= 0 && subject !== undefined && subject !== null && subject !== '' ? subjectKey(subject) : null;
   const cols = measureColumns(header);
   const groups = {};
   rows.forEach((r, order) => {
     const id = r[sIdx];
     if (!id) return;
+    if (only !== null && subjectKey(r[subjIdx] ?? '') !== only) return;
     (groups[id] ||= []).push({ node: num(r[nIdx]), order, r });
   });
   const out = {};
