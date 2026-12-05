@@ -13,11 +13,12 @@ export const isS3fs = dataset => dataset.storage === 's3fs' || dataset.storage =
 export async function findSiblings({ api, jwt, datasetId, fetchImpl = fetch }) {
   const get = async (path, query) => {
     const qs = Object.entries(query).map(([k, v]) => `${k}=${encodeURIComponent(typeof v === 'string' ? v : JSON.stringify(v))}`).join('&');
-    const res = await fetchImpl(`${api}/${path}?${qs}`, { headers: { Authorization: `Bearer ${jwt}` } });
+    const res = await fetchImpl(`${api}/${path}?${qs}`, { headers: jwt ? { Authorization: `Bearer ${jwt}` } : {} });
     if (!res.ok) throw new Error(`${path} failed: ${res.status}`);
     return res.json();
   };
-  const fileUrl = (id, path) => `${api}/dataset/${id}/viz-file/${path}?at=${jwt}`;
+  const at = jwt ? `?at=${jwt}` : '';
+  const fileUrl = (id, path) => `${api}/dataset/${id}/viz-file/${path}${at}`;
 
   const wmc = (await get('dataset', { find: { _id: datasetId } })).datasets?.[0];
   if (!wmc) throw new Error('dataset not found');
@@ -58,7 +59,7 @@ export async function findSiblings({ api, jwt, datasetId, fetchImpl = fetch }) {
     if (!isProfile) return [];
     return [{
       datasetId: d._id, datatype, tags, available: isS3fs(d), create_date: d.create_date,
-      listUrl: `${api}/dataset/${d._id}/viz-list?at=${jwt}`,
+      listUrl: `${api}/dataset/${d._id}/viz-list${at}`,
       fileUrl: path => fileUrl(d._id, path),
     }];
   });

@@ -114,3 +114,12 @@ test('isS3fs follows the warehouse check', () => {
   assert.equal(isS3fs({ storage: 'osiris' }), false);
   assert.ok(MAP_TABLE['neuro/tensor']);
 });
+
+test('without a token sends no Authorization header and no at= (a proxy adds both)', async () => {
+  const f = fake({ subject: '01', session: '1' });
+  const r = await run(f, { jwt: null });
+  assert.ok(f.calls.every(c => !c.opts.headers?.Authorization));
+  const p = r.profiles[0];
+  if (p) { assert.ok(!p.listUrl.includes('at=')); assert.ok(!p.fileUrl('x').includes('at=')); }
+  assert.ok(f.calls.every(c => !c.url.includes('at=')));
+});

@@ -4,7 +4,7 @@
   "description": "niivue visualizer ",
   "main": "index.js",
   "scripts": {
-    "test": "node --test *.test.mjs",
+    "test": "node --test *.test.mjs scripts/*.test.mjs",
     "start": "wds --node-resolve --open --watch",
     "build": "node build.mjs",
     "test:browser": "playwright test"

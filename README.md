@@ -240,6 +240,26 @@ to zoom; the wheel never moves the cut, which follows the X, Y and Z sliders.
 
 The Tracts and 3D brain boxes appear only for tract datatypes.
 
+### Checking against real brainlife data
+
+`scripts/dev-proxy.mjs` serves this repo on `http://127.0.0.1:8003` (`PORT` to
+change) and forwards `/api/*` to `https://brainlife.io/api/*`, adding the
+token server-side so it never appears in a page, URL or log (the log shows
+method, path and status only). The token is read from `~/.config/brainlife/jwt`
+(or the file named by `BRAINLIFE_JWT_FILE`). After signing in at
+brainlife.io, copy `localStorage.jwt` from that tab and run:
+
+```sh
+pbpaste > ~/.config/brainlife/jwt && chmod 600 ~/.config/brainlife/jwt
+node scripts/list-wmc.mjs <projectId>        # id, subject, session, tags of the WMC datasets
+node scripts/dev-proxy.mjs                   # then open:
+# http://127.0.0.1:8003/scripts/real.html?dataset=<WMC dataset id>
+```
+
+`real.html` builds the tract list from `tracts/tracts.json` (or the `tracts/*.json`
+files of `viz-list`) and opens the viewer, which works without a token of its
+own because the proxy supplies it. Never commit the token file.
+
 ## ⬆️ NiiVue 1.0 migration notes
 
 Pinned to `@niivue/niivue` `1.0.0-rc.238` and `@niivue/nv-ext-tile`

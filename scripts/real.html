@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tract profiles, real data</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #fff; font-family: sans-serif; }
+    iframe { display: block; width: 100%; height: 100%; border: 0; }
+    #msg { padding: 1rem; }
+  </style>
+</head>
+<body>
+  <p id="msg">Loading…</p>
+  <script type="module">
+    // Served by scripts/dev-proxy.mjs, which adds the brainlife token server-side. Open /scripts/real.html?dataset=<WMC dataset id>.
+    import { discoverConfig } from './real-config.js';
+    const msg = document.getElementById('msg');
+    const id = new URLSearchParams(location.search).get('dataset');
+    if (!id) msg.textContent = 'Add ?dataset=<WMC dataset id> (see scripts/list-wmc.mjs).';
+    else {
+      try {
+        window.config = await discoverConfig(id);
+        if (!window.config.tracts.length) throw new Error('no tracts found for this dataset');
+        const frame = document.createElement('iframe');
+        frame.title = 'Tract-profile viewer';
+        frame.src = '../index.html';
+        msg.replaceWith(frame);
+      } catch (error) { msg.textContent = `Could not load: ${error.message}`; }
+    }
+  </script>
+</body>
+</html>
