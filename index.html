@@ -130,7 +130,8 @@
       background: var(--primary-tint);
       color: var(--text);
     }
-    #tractBanner:empty { display: none; }
+    /* Hidden while every line is empty (the budget line is created up front). */
+    #tractBanner:empty, #tractBanner:has(> div):not(:has(> :not(:empty))) { display: none; }
     #tractBanner button { height: 24px; padding: 0 10px; margin-left: 2px; background: #fff; }
     body > [role="alert"] { background: rgba(208, 73, 79, 0.12); color: var(--error); }
     /* Tract groups panel (shown for tractograms with groups or bundles). */
@@ -200,6 +201,78 @@
       font-variant-numeric: tabular-nums;
       flex: 0 0 auto;
     }
+    /* Tract-profile viewer: the brain and, on its right, the plot (stacked on narrow screens). */
+    #workspace {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+    }
+    #canvas-container { min-width: 0; }
+    #profilePanel {
+      flex: 0 0 40%;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      box-sizing: border-box;
+      padding: 10px 12px;
+      border-left: 1px solid var(--border);
+      background: #fff;
+    }
+    #profilePanel[hidden] { display: none; }
+    #profilePlot {
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+    #profilePlot svg { display: block; width: 100%; height: 100%; }
+    #profileNote {
+      color: var(--text-muted);
+      font-size: 11px;
+      padding-top: 4px;
+    }
+    #profileNote:empty { display: none; }
+    @media (max-width: 900px) {
+      #workspace { flex-direction: column; }
+      #canvas-container { flex: 1 1 55%; min-height: 280px; }
+      #profilePanel { flex: 0 0 45%; border-left: 0; border-top: 1px solid var(--border); }
+    }
+    /* Map, plot layout and downloads, at the top of the groups panel. */
+    #profileControls {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    #profileControls[hidden] { display: none; }
+    #profileControls .control-label {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+    #profileControls select { width: 100%; }
+    .segmented {
+      display: flex;
+      padding: 2px;
+      gap: 2px;
+      border-radius: var(--radius);
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+    }
+    .segmented button {
+      flex: 1;
+      height: 24px;
+      padding: 0 6px;
+      font-size: 11px;
+      background: transparent;
+      color: var(--text-muted);
+    }
+    .segmented button:hover { background: var(--primary-tint); }
+    .segmented button[aria-pressed="true"] { background: #fff; color: var(--primary); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+    #profileControls .downloads { display: flex; gap: 6px; }
+    #profileControls .downloads button { flex: 1; height: 26px; font-size: 11px; }
     /* brainlife.io badge, bottom-right of the viewer. */
     #brainlifeBadge {
       position: absolute;
@@ -293,8 +366,23 @@
       <input type="range" min="-1" max="1" step="0.05" value="0" class="slider" id="clipZ" title="Bottom of the cut (bottom to top)" />
     </fieldset>
   </header>
+  <div id="workspace">
   <main id="canvas-container">
     <aside id="tractPanel">
+      <section id="profileControls" hidden>
+        <label class="control-label" for="mapSelect">Map</label>
+        <select id="mapSelect"></select>
+        <span class="control-label" id="plotLayoutLabel">Plot</span>
+        <div id="plotLayout" class="segmented" role="group" aria-labelledby="plotLayoutLabel">
+          <button type="button" data-layout="combined" aria-pressed="true">Combined</button>
+          <button type="button" data-layout="multiples" aria-pressed="false">One per tract</button>
+        </div>
+        <span class="control-label">Download figure</span>
+        <div class="downloads">
+          <button type="button" id="downloadPng" disabled>PNG</button>
+          <button type="button" id="downloadSvg" disabled>SVG</button>
+        </div>
+      </section>
       <h4>Tracts</h4>
       <div class="tract-actions">
         <button type="button" id="tractSelectAll">Select all</button>
@@ -312,6 +400,11 @@
       <a href="https://niivue.com" target="_blank" rel="noopener">powered by NiiVue</a>
     </div>
   </main>
+  <aside id="profilePanel" hidden>
+    <div id="profilePlot"></div>
+    <div id="profileNote"></div>
+  </aside>
+  </div>
 
   <!-- Your bundled JavaScript file -->
   <script type="module" src="index.js" async></script>

@@ -14,7 +14,7 @@ function ensureBanner() {
 }
 
 // One banner, one line per message, so a budget note never erases a background failure.
-function bannerLine(key) {
+export function bannerLine(key) {
   const banner = ensureBanner();
   let line = banner.querySelector(`[data-line="${key}"]`);
   if (!line) {

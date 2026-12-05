@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { STREAMLINES, tckBytes, trkBytes, trxBytes } from './fixtures.mjs';
 
 const trxOptions = { groups: { AF_L: [0, 1], CST_R: [2] }, dpv: { FA: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9] } };
@@ -681,5 +682,191 @@ test('a brainlife badge links out, the Shaders footer is gone, and the chrome us
   expect(new Set(fonts).size).toBe(1);
   expect(fonts[0]).toContain('DM Sans');
   expect(await page.evaluate(() => document.fonts.load('12px "DM Sans Variable"').then(faces => faces.length))).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
+// Tract-profile viewer: a WMC config with a dataset_id, the warehouse API faked in page.route.
+// The map is a gzipped NIfTI with FA = x/10 on an identity 32 mm grid (offset moves it in space).
+function mapNifti(offset = 0) {
+  const n = 32, voxels = n ** 3;
+  const bytes = Buffer.alloc(352 + voxels * 4);
+  bytes.writeInt32LE(348, 0);
+  [3, n, n, n, 1, 1, 1, 1].forEach((v, i) => bytes.writeInt16LE(v, 40 + i * 2));
+  bytes.writeInt16LE(16, 70); bytes.writeInt16LE(32, 72);
+  for (let i = 0; i < 8; i++) bytes.writeFloatLE(1, 76 + i * 4);
+  bytes.writeFloatLE(352, 108); bytes.writeFloatLE(1, 112);
+  bytes.writeInt16LE(1, 254);
+  for (let row = 0; row < 3; row++) { bytes.writeFloatLE(1, 280 + row * 16 + row * 4); bytes.writeFloatLE(offset, 280 + row * 16 + 12); }
+  bytes.write('n+1\0', 344);
+  for (let i = 0; i < voxels; i++) bytes.writeFloatLE((i % n) / 10, 352 + i * 4);
+  return gzipSync(bytes);
+}
+const line = (from, to, steps = 6) => Array.from({ length: steps }, (_, k) => from.map((v, a) => v + (to[a] - v) * k / (steps - 1)));
+const PROFILE_BUNDLES = {
+  '1.json': { coords: [0, 1, 2].map(d => line([4, 10 + d, 10], [26, 10 + d, 10 + d])) },
+  '2.json': { coords: [0, 1, 2].map(d => line([20 + d, 20, 4], [20 + d, 21, 26])) },
+};
+const PROFILE_CONFIG = {
+  dataset_id: 'wmc1',
+  tracts: [
+    { name: 'forceps minor', color: [1, 0, 0], filename: '1.json', url: '/wmcdata/tracts/1.json' },
+    { name: 'CST R', color: [0, 0, 1], filename: '2.json', url: '/wmcdata/tracts/2.json' },
+  ],
+};
+const meta = { subject: '01', session: '1' };
+const SIBLINGS = [
+  { _id: 'ten1', datatype: 'dt-tensor', datatype_tags: [], storage: 's3fs', meta, create_date: '2026-02-01' },
+  { _id: 'tm1', datatype: 'dt-tm', datatype_tags: ['profile'], storage: 's3fs', meta, create_date: '2026-02-02' },
+];
+const TRACTMEASURES = 'subjectID,structureID,nodeID,fa\n' +
+  Array.from({ length: 100 }, (_, i) => `01,forceps_minor,${i + 1},${(0.4 + i * 0.022).toFixed(3)}`).join('\n');
+
+async function openProfileViewer(page, { siblings = SIBLINGS, offset = 0, requests = [], fail = [] } = {}) {
+  await page.route('**/wmcdata/**', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(PROFILE_BUNDLES[new URL(route.request().url()).pathname.split('/').pop()]) }));
+  await page.route('**/api/warehouse/**', route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace('/api/warehouse/', '');
+    requests.push(path);
+    if (fail.some(end => path.endsWith(end))) return route.fulfill({ status: 500, body: '' });
+    const json = value => route.fulfill({ contentType: 'application/json', body: JSON.stringify(value) });
+    if (path === 'dataset') {
+      const find = JSON.parse(url.searchParams.get('find'));
+      return json({ datasets: find._id ? [{ _id: 'wmc1', project: 'p1', meta }] : siblings });
+    }
+    if (path === 'datatype') return json({ datatypes: [{ _id: 'dt-tensor', name: 'neuro/tensor' }, { _id: 'dt-tm', name: 'neuro/tractmeasures' }] });
+    if (path.endsWith('.nii.gz')) return route.fulfill({ contentType: 'application/octet-stream', body: mapNifti(offset) });
+    if (path.endsWith('tractmeasures.csv')) return route.fulfill({ contentType: 'text/csv', body: TRACTMEASURES });
+    return route.fulfill({ status: 404, body: '' });
+  });
+  await page.addInitScript(() => { window.__exposeViewer = true; });
+  return openViewer(page, PROFILE_CONFIG);
+}
+const meanPaths = page => page.locator('#profilePlot svg path.mean');
+
+test('finds maps, colours tracts and plots one line per visible tract', async ({ page }) => {
+  const requests = [];
+  const errors = await openProfileViewer(page, { requests });
+  await expect(page.locator('#mapSelect option')).toHaveText(['FA', 'MD', 'RD', 'AD']);
+  await page.selectOption('#mapSelect', { label: 'FA' });
+  await expect.poll(async () => (await options(page))?.colorBy).toBe('dpv:FA');
+  await expect(meanPaths(page)).toHaveCount(2);
+  // The tractmeasures row "forceps_minor" matches the bundle "forceps minor".
+  await expect(page.locator('#profilePlot svg path.reference')).toHaveCount(1);
+  await expect(page.locator('#profilePlot svg .series').first().locator('path.mean')).toHaveAttribute('stroke', '#ff0000');
+  await expect(page.locator('#profilePlot svg')).toContainText('FA');
+  await page.locator('#tractPanel .tract-row').filter({ hasText: 'CST R' }).locator('input').uncheck();
+  await expect(meanPaths(page)).toHaveCount(1);
+  // Switching back to a map uses the cached samples.
+  await page.selectOption('#mapSelect', { label: 'MD' });
+  await expect.poll(async () => (await options(page))?.colorBy).toBe('dpv:MD');
+  await expect(page.locator('#profilePlot svg')).toContainText('MD (mm²/s)');
+  await page.selectOption('#mapSelect', { label: 'FA' });
+  await expect.poll(async () => (await options(page))?.colorBy).toBe('dpv:FA');
+  expect(requests.filter(path => path.endsWith('fa.nii.gz'))).toHaveLength(1);
+  expect(requests.filter(path => path.endsWith('tractmeasures.csv'))).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test('the plot sits right of a narrower brain view, controls at the top of the groups panel', async ({ page }) => {
+  const errors = await openProfileViewer(page);
+  await expect(meanPaths(page)).toHaveCount(2);
+  const [canvas, plot, panel, mapSelect, groups] = await Promise.all(['#gl1', '#profilePanel', '#tractPanel', '#mapSelect', '#tractPanel .tract-row'].map(s => page.locator(s).first().boundingBox()));
+  expect(plot.x).toBeGreaterThanOrEqual(canvas.x + canvas.width - 1);
+  expect(plot.width).toBeGreaterThan(1100 * 0.3);
+  expect(mapSelect.x).toBeGreaterThanOrEqual(panel.x);
+  expect(mapSelect.y).toBeLessThan(groups.y);
+  // NiiVue follows the smaller canvas.
+  await expect.poll(() => page.evaluate(() => { const c = document.getElementById('gl1'); return Math.abs(c.width - Math.round(c.clientWidth * devicePixelRatio)) <= 1; })).toBe(true);
+  // Narrow windows stack the plot under the brain.
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect.poll(async () => { const [c, p] = await Promise.all([page.locator('#gl1').boundingBox(), page.locator('#profilePanel').boundingBox()]); return p.y >= c.y + c.height - 1; }).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('One per tract shows a panel per tract', async ({ page }) => {
+  const errors = await openProfileViewer(page);
+  await expect(meanPaths(page)).toHaveCount(2);
+  await expect(page.locator('#profilePlot svg .panel')).toHaveCount(1);
+  await page.locator('#plotLayout').getByRole('button', { name: 'One per tract' }).click();
+  await expect(page.locator('#profilePlot svg .panel')).toHaveCount(2);
+  await expect(page.locator('#profilePlot svg .panel-title')).toHaveText(['forceps minor', 'CST R']);
+  await page.locator('#plotLayout').getByRole('button', { name: 'Combined' }).click();
+  await expect(page.locator('#profilePlot svg .panel')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('no siblings: the tracts load, the menu says so and there is no plot', async ({ page }) => {
+  const errors = await openProfileViewer(page, { siblings: [] });
+  await expect(page.locator('#tractPanel .tract-row')).toHaveCount(2);
+  await expect(page.locator('#mapSelect option')).toHaveText(['No maps found for this subject']);
+  await expect(page.locator('#mapSelect')).toBeDisabled();
+  await expect(page.locator('#profilePanel')).toBeHidden();
+  await expect(page.locator('#profilePlot svg')).toHaveCount(0);
+  await expect(page.locator('#downloadPng')).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
+test('maps on other storage are listed but disabled', async ({ page }) => {
+  const errors = await openProfileViewer(page, { siblings: [
+    { ...SIBLINGS[0], _id: 'ten2', storage: 'osiris', datatype_tags: ['old'], create_date: '2026-03-01' }, SIBLINGS[0],
+  ] });
+  await expect(page.locator('#mapSelect option')).toHaveCount(8);
+  await expect(page.locator('#mapSelect option').first()).toHaveText('FA (old) — not available here (storage)');
+  await expect(page.locator('#mapSelect option').first()).toBeDisabled();
+  // The first available map loads.
+  await expect(page.locator('#mapSelect option:checked')).toHaveText('FA');
+  await expect(meanPaths(page)).toHaveCount(2);
+  expect(errors).toEqual([]);
+});
+
+test('wrong space warns', async ({ page }) => {
+  const errors = await openProfileViewer(page, { offset: 1000 });
+  await expect(page.locator('#tractBanner')).toContainText('may not be in the same space');
+  await expect(page.locator('#tractBanner')).toContainText('FA');
+  await expect(page.locator('#tractBanner')).toContainText('forceps minor');
+  expect(errors).toEqual([]);
+});
+
+test('a map that fails to load is reported and the menu stays usable', async ({ page }) => {
+  const errors = await openProfileViewer(page, { fail: ['fa.nii.gz'] });
+  await expect(page.locator('#tractBanner')).toContainText('Could not load FA');
+  await expect(page.locator('#mapSelect')).toBeEnabled();
+  await page.selectOption('#mapSelect', { label: 'MD' });
+  await expect(meanPaths(page)).toHaveCount(2);
+  await expect(page.locator('#tractBanner')).not.toContainText('Could not load');
+  expect(errors).toEqual([]);
+});
+
+test('downloads PNG and SVG with the right names', async ({ page }) => {
+  const errors = await openProfileViewer(page);
+  await expect(meanPaths(page)).toHaveCount(2);
+  const cssWidth = await page.evaluate(() => document.getElementById('gl1').clientWidth);
+  let download = page.waitForEvent('download');
+  await page.click('#downloadPng');
+  let file = await download;
+  expect(file.suggestedFilename()).toBe('01_FA_tractprofiles.png');
+  const png = readFileSync(await file.path());
+  expect(png.subarray(1, 4).toString()).toBe('PNG');
+  // Brain at 3x plus the plot beside it.
+  expect(png.readUInt32BE(16)).toBeGreaterThan(cssWidth * 3);
+  download = page.waitForEvent('download');
+  await page.click('#downloadSvg');
+  file = await download;
+  expect(file.suggestedFilename()).toBe('01_FA_tractprofiles.svg');
+  const svg = readFileSync(await file.path(), 'utf8');
+  expect(svg).toContain('<image');
+  expect(svg).toContain('data:image/png;base64,');
+  expect(svg).toContain('class="mean"');
+  // The canvas is back at screen resolution afterwards.
+  expect(await page.evaluate(() => { const c = document.getElementById('gl1'); return Math.abs(c.width - Math.round(c.clientWidth * devicePixelRatio)) <= 1; })).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('when the maps cannot be looked up the tracts still show, with a notice', async ({ page }) => {
+  const errors = await openProfileViewer(page, { fail: ['dataset'] });
+  await expect(page.locator('#tractPanel .tract-row')).toHaveCount(2);
+  await expect(page.locator('#tractBanner')).toContainText('Maps are unavailable');
+  await expect(page.locator('#mapSelect option')).toHaveText(['Maps unavailable']);
+  await expect(page.locator('#profilePanel')).toBeHidden();
   expect(errors).toEqual([]);
 });

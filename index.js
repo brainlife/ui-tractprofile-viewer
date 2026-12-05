@@ -5,6 +5,7 @@ import { createMeshLoader } from "./mesh-loader.js";
 import { receiveConfig } from "./config-channel.js";
 import { isTractDatatype, isWmcConfig } from "./tract-config.js";
 import { startTractViewer, startWmcViewer } from "./tract-viewer.js";
+import { startProfileViewer } from "./profile-viewer.js";
 
 const debugConfig = { path: "../images/mni152.nii.gz" };
 
@@ -69,7 +70,9 @@ if (isTractDatatype(config.datatype) || isWmcConfig(config)) {
   // Tracts are easiest to read with slices for context next to the 3D render.
   drop.value = "combined";
   drop.onchange();
-  const viewer = isWmcConfig(config) ? await startWmcViewer(nv1, meshLoader, config) : await startTractViewer(nv1, meshLoader, config);
+  // A WMC opened from a project dataset (dataset_id) gets the map menu and profile plot.
+  const start = isWmcConfig(config) ? (config.dataset_id ? startProfileViewer : startWmcViewer) : startTractViewer;
+  const viewer = await start(nv1, meshLoader, config);
   if (window.__exposeViewer && viewer) window.__viewer = viewer;
 } else {
   await nv1.loadVolumes([volumeOptions(config)]);

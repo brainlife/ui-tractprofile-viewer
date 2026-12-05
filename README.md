@@ -52,7 +52,7 @@ Public remote URLs must allow browser CORS; never append brainlife tokens to pub
 
 ## 📦 Deploying
 
-Changing the npm dependency alone does not update the viewer: run `npm run build`, then deploy `index.html`, `index.js`, `dist/index.js`, `volume-config.js`, `mesh-loader.js`, `csd-mesh.js`, `csd-overlay.js`, `csd-glyphs.js`, `config-channel.js`, `tract-config.js`, `tract-controls.js`, `tract-viewer.js`, `wmc.js`, and the `assets/` folder (`brainlife-logo.svg`, `dm-sans-latin-wght-normal.woff2`, `DM-Sans-OFL.txt`) together. The warehouse wrapper must support any new datatype and pass the resolved URL.
+Changing the npm dependency alone does not update the viewer: run `npm run build`, then deploy `index.html`, `index.js`, `dist/index.js`, `volume-config.js`, `mesh-loader.js`, `csd-mesh.js`, `csd-overlay.js`, `csd-glyphs.js`, `config-channel.js`, `tract-config.js`, `tract-controls.js`, `tract-viewer.js`, `wmc.js`, the tract-profile modules (`profile-viewer.js`, `siblings.js`, `map-sampler.js`, `profile.js`, `tractmeasures.js`, `plot.js`, `export.js`), and the `assets/` folder (`brainlife-logo.svg`, `dm-sans-latin-wght-normal.woff2`, `DM-Sans-OFL.txt`) together (not `demo/`, the tests or `docs/`). The warehouse wrapper must support any new datatype and pass the resolved URL.
 
 <details>
 <summary><b>🧭 CSD orientation overlay</b></summary>
@@ -120,6 +120,55 @@ window.config = {
 - Surfaces (VTK) load as translucent meshes in their colour.
 - As in tractview, the brainlife sign-in token (`localStorage.jwt`) is added to
   each URL that has none.
+
+### Tract profiles (WMC with `dataset_id`)
+
+When the WMC config also carries `dataset_id` (the WMC dataset's id), the viewer
+adds a map menu and a profile plot:
+
+```js
+window.config = {
+  tracts: [...], surfaces: [...],   // as above
+  dataset_id: '5f6c...',            // the neuro/wmc dataset
+  api: '/api/warehouse',            // optional, this is the default
+};
+```
+
+- It reads the sign-in token from `localStorage.jwt` and asks the warehouse API
+  (`api`) for the same subject's maps (`neuro/tensor`: FA, MD, RD, AD;
+  `neuro/noddi`: NDI, ODI, ISOVF) and tract-profile datasets
+  (`neuro/tractmeasures` tagged `profile` or `macro_micro`, or
+  `neuro/tractprofile`) in the same project, and the same session when the WMC
+  has one.
+- The left panel gains, above the groups: **Map** (one entry per map dataset,
+  "FA (tags)"; datasets not on s3fs storage are listed but disabled as "not
+  available here (storage)"), **Plot** (Combined or One per tract) and
+  **Download figure** (PNG, SVG). The newest available map loads at start.
+- Choosing a map samples it (trilinear, world RAS mm) at every tract point once.
+  The same samples colour the tracts ("FA (per point)", inferno, 2nd–98th
+  percentile) and feed the profiles, so the two always agree. Samples and
+  profiles are cached per map dataset, so switching back does not refetch.
+- The plot, right of the brain (under it on screens narrower than 900 px), shows
+  the visible groups in their colours: AFQ-style profiles (100 nodes, Gaussian
+  weights on the Mahalanobis distance from the core, mean with ±1 and ±2 SD
+  bands). A dashed line is the newest tract-profile dataset with a column for the
+  map, matched to bundles by name (exactly, then ignoring case, spaces and
+  underscores); the note under the plot names that dataset.
+- If over 20% of a tract's samples fall outside the map or on zeros, the banner
+  says the map may not be in the same space as the named tracts.
+- **PNG** is the brain view (rendered at 3x) beside the plot, on white. **SVG**
+  keeps the plot as vector and embeds the brain as a 3x PNG. Files are named
+  `<subject>_<MAP>_tractprofiles.png` / `.svg`.
+
+To try it locally with synthetic data (five curved bundles, tensor maps and a
+tractmeasures.csv, answered by a static fake API under `demo/api`):
+
+```bash
+python3 -m http.server 8000      # from the repo root
+open http://localhost:8000/demo/profile.html
+```
+
+`node demo/make-demo.mjs` regenerates the demo data.
 
 ### Size budget
 

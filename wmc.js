@@ -49,7 +49,8 @@ export function withJwt(url, jwt) {
   return url + (url.includes('?') ? '&' : '?') + 'at=' + encodeURIComponent(jwt);
 }
 
-const groupFileName = name => name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
+// TRX group names are file names: the group a bundle becomes.
+export const groupFileName = name => name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
 
 let crcTable;
 function crc32(bytes) {
